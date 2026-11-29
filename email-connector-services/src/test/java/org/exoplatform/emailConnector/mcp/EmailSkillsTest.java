@@ -225,7 +225,11 @@ class EmailSkillsTest {
 
   /**
    * @param text a SKILL.md text
-   * @return its frontmatter, read as YAML the way the assistant reads it
+   * @return its frontmatter, read as YAML at least as strictly as the
+   *         assistant reads it: an unquoted number, a key outside metadata
+   *         or a broken quote fails here as it does at start, and an unquoted
+   *         yes, no, on or off, which the assistant takes as a string, fails
+   *         here too
    */
   @SuppressWarnings("unchecked")
   private static Map<String, Object> frontmatter(String text) {
