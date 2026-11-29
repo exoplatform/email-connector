@@ -18,7 +18,7 @@ UNREAD
 - get_unread_count reads the synced copy, which holds the latest emails only and can show 0 while the server holds many. Call it only when search_emails fails, and then give its figure as the synced copy's, never as "no unread emails".
 
 RECEIVED IN A PERIOD
-- search_emails with since_date, and until_date for a period that has ended, limit 50, folder INBOX unless the user names another. For "today", "this week" or "since <weekday>", since_date is that day's date in the DATES block of your prompt, never a date worked out yourself.
+- search_emails with since_date, and until_date for a period that has ended, limit 50, folder INBOX unless the user names another. Take the dates from the DATES block of your prompt, never work one out yourself: "today" is the date of its Today line; "this week" starts on the first date of its This week line; "since <weekday>" starts on that weekday's first date in its line of the last days; "last week" is since_date and until_date set to the two dates of its Last week line.
 - The count is total_matches. Group the hits by sender, with how many each sent. When total_matches is larger than the hits, say the senders cover the newest ones only.
 
 ALWAYS

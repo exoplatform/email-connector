@@ -32,10 +32,12 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -77,14 +79,14 @@ class EmailSkillsTest {
                                                                  "get_email_thread");
 
   /**
-   * The SHA-256 of the email-counts body as reviewed (EXO-95694): a change to
-   * any of its sentences fails this test until the rules below and this digest
-   * are updated together.
+   * The SHA-256 of the email-counts body: any change to its wording, beyond
+   * the rules {@link #emailCountsCountsOnTheMailServer()} names, fails this
+   * test until the digest is updated with it, so no sentence changes unseen.
    */
-  private static final String       EMAIL_COUNTS_BODY   = "ebf49e0607dbf26ad402776b9585b7e92bc1b6c9b42ec442c640ba394b763313";
+  private static final String       EMAIL_COUNTS_BODY   = "3915cde522380f0c2b3c2c216707abf360394a72570e42f6b5bc25714124b157";
 
-  /** A frontmatter line: a key, then its value, quoted or not. */
-  private static final Pattern      FRONTMATTER_LINE    = Pattern.compile("^\\s*([a-z-]+):\\s*(.*)$");
+  /** The frontmatter keys the assistant reads, outside metadata. */
+  private static final Set<String>  TOP_LEVEL_KEYS      = Set.of("name", "description", "allowed-tools", "metadata");
 
   /**
    * The index lists every shipped skill and names the add-on. Mutant: the
@@ -102,7 +104,10 @@ class EmailSkillsTest {
   }
 
   /**
-   * Each skill is valid for the assistant: its name is its folder's, its
+   * Each skill is valid for the assistant: its frontmatter is YAML whose
+   * top-level keys are name, description, allowed-tools and metadata, and
+   * whose metadata is a mapping of strings only (an unquoted number or a key
+   * moved out of metadata is refused or dropped at start), its name is its folder's, its
    * description is set and short enough, its text fits the length the
    * assistant applies, it applies to EVA alone (a second agent would leave it
    * out of EVA's turns whenever that agent's specialist is not preselected),
@@ -110,7 +115,9 @@ class EmailSkillsTest {
    * among its allowed ones, every allowed tool is a read-only email tool, and
    * every email tool its body names is allowed or named as never called for a
    * count. Mutants: the name changed, a second agent added, an optional tool
-   * not allowed, a write tool allowed, a tool named in the body left out.
+   * not allowed, a write tool allowed, a tool named in the body left out,
+   * exo-version unquoted, exo-agents moved out of metadata, a stray quote
+   * breaking the YAML.
    *
    * @throws Exception never
    */
@@ -122,7 +129,18 @@ class EmailSkillsTest {
           .forEach(tool -> tools.put(tool.path("name").asString(), tool));
     for (String name : SKILLS) {
       String text = skill(name);
-      Map<String, String> frontmatter = frontmatter(text);
+      Map<String, Object> yaml = frontmatter(text);
+      assertEquals(TOP_LEVEL_KEYS, yaml.keySet(), name);
+      assertTrue(yaml.get("metadata") instanceof Map, name + " metadata is not a mapping");
+      Map<String, String> frontmatter = new HashMap<>();
+      for (Map.Entry<?, ?> entry : ((Map<?, ?>) yaml.get("metadata")).entrySet()) {
+        assertTrue(entry.getValue() instanceof String, name + " metadata." + entry.getKey() + " is not a string");
+        frontmatter.put(String.valueOf(entry.getKey()), (String) entry.getValue());
+      }
+      for (String key : List.of("name", "description", "allowed-tools")) {
+        assertTrue(yaml.get(key) instanceof String, name + " " + key + " is not a string");
+        frontmatter.put(key, (String) yaml.get(key));
+      }
       String body = body(text);
       assertEquals(name, frontmatter.get("name"));
       String description = frontmatter.get("description");
@@ -150,7 +168,8 @@ class EmailSkillsTest {
 
   /**
    * email-counts counts unread emails with search_emails unread = true and its
-   * total_matches, a period with since_date taken from the DATES block, never
+   * total_matches, a period with since_date taken from the DATES block's line
+   * for that period, last week bounded by its two dates, never
    * reads a body for a count, needs no sync, gives get_unread_count's figure
    * only as the synced copy's, writes nothing, names a shared mailbox's count
    * as its copy's, and leaves chat and notification questions to their own
@@ -167,7 +186,9 @@ class EmailSkillsTest {
     assertTrue(body.contains("Its total_matches is how many unread emails the server holds"), body);
     assertTrue(body.contains("Call it only when search_emails fails, and then give its figure as the synced copy's"), body);
     assertTrue(body.contains("search_emails with since_date, and until_date for a period that has ended, limit 50"), body);
-    assertTrue(body.contains("since_date is that day's date in the DATES block of your prompt"), body);
+    assertTrue(body.contains("Take the dates from the DATES block of your prompt, never work one out yourself"), body);
+    assertTrue(body.contains("\"this week\" starts on the first date of its This week line"), body);
+    assertTrue(body.contains("\"last week\" is since_date and until_date set to the two dates of its Last week line"), body);
     assertTrue(body.contains("When total_matches is larger than the hits, say the senders cover the newest ones only"), body);
     assertTrue(body.contains("For a count, never list_emails, get_email_full, get_email_by_id or get_email_thread"), body);
     assertTrue(body.contains("no refresh or sync is needed first"), body);
@@ -178,8 +199,9 @@ class EmailSkillsTest {
   }
 
   /**
-   * The email-counts body is the one reviewed (EXO-95694). Mutant: any
-   * character of the body changed.
+   * The email-counts body's wording is the one its digest names, so a
+   * sentence changed beyond the rules pinned above fails until the digest
+   * moves with it. Mutant: any character of the body changed.
    *
    * @throws Exception never
    */
@@ -203,18 +225,13 @@ class EmailSkillsTest {
 
   /**
    * @param text a SKILL.md text
-   * @return its frontmatter's keys and values, metadata keys included,
-   *         quotes removed
+   * @return its frontmatter, read as YAML the way the assistant reads it
    */
-  private static Map<String, String> frontmatter(String text) {
-    Map<String, String> values = new HashMap<>();
-    for (String line : text.split("---", 3)[1].split("\n")) {
-      Matcher matcher = FRONTMATTER_LINE.matcher(line);
-      if (matcher.matches()) {
-        values.put(matcher.group(1), matcher.group(2).replaceAll("^\"|\"$", ""));
-      }
-    }
-    return values;
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> frontmatter(String text) {
+    Object yaml = new Yaml(new SafeConstructor(new LoaderOptions())).load(text.split("---", 3)[1]);
+    assertTrue(yaml instanceof Map, "the frontmatter is not a YAML mapping");
+    return (Map<String, Object>) yaml;
   }
 
   /**
