@@ -101,10 +101,12 @@ class AiToolDefinitionUpgradesTest {
 
   /**
    * get_unread_count says its figure is the mirror's, which can show 0 while
-   * the mail server holds unread emails, and sends the question whether the
-   * user has unread emails to search_emails; list_emails sends a count over a
-   * period to search_emails, which returns no bodies (EXO-95694). Mutant:
-   * either sentence dropped.
+   * the mail server holds unread emails, and in the user's own mailbox sends
+   * the question whether the user has unread emails to search_emails, which
+   * reads a shared mailbox's mirror, never its server; list_emails sends a
+   * count over a period in the user's own mailbox to search_emails, which
+   * returns no bodies (EXO-95694). Mutants: either sentence dropped, or its
+   * own-mailbox scope dropped.
    *
    * @throws Exception never
    */
@@ -112,11 +114,13 @@ class AiToolDefinitionUpgradesTest {
   void theCountToolsSendACountToTheServerSearch() throws Exception {
     String unread = definitions().get("get_unread_count").path("description").asString();
     assertTrue(unread.contains("it can show 0 unread while the mail server holds many"), unread);
-    assertTrue(unread.contains("use search_emails with unread = true, whose total_matches is the mail server's count"), unread);
+    assertTrue(unread.contains("in the user's own mailbox, to tell the user whether they have unread emails, or how many, "
+        + "use search_emails with unread = true, whose total_matches is the mail server's count"), unread);
     assertTrue(unread.contains("give this tool's figure only as the mirror's"), unread);
+    assertTrue(unread.contains("the same copy search_emails reads for that mailbox, never its mail server"), unread);
     String list = definitions().get("list_emails").path("description").asString();
-    assertTrue(list.contains("To count emails, or to say who sent them, over a day or a period, use search_emails with since_date"),
-               list);
+    assertTrue(list.contains("In the user's own mailbox, to count emails, or to say who sent them, over a day or a period, "
+        + "use search_emails with since_date"), list);
     assertTrue(list.contains("it counts on the mail server and returns no bodies"), list);
   }
 
