@@ -49,7 +49,7 @@ class AiToolDefinitionUpgradesTest {
   private static final JsonMapper          MAPPER                    = JsonMapper.builder().build();
 
   /** How many earlier definitions of each changed tool the history of every ref holds. */
-  private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 7);
+  private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 10, "get_unread_count", 2);
 
   /**
    * The definition of list_emails feature/rtd shipped before its page was
@@ -57,6 +57,21 @@ class AiToolDefinitionUpgradesTest {
    */
   private static final String               LIST_EMAILS_BEFORE_94363 =
                                                                      "e9ff224c2207d720aa2e354f784a2754d759c284dc8d9d61963b894452f6c8a8";
+
+  /**
+   * The definition of list_emails feature/rtd shipped once its page was capped
+   * and counted (EXO-94363), before it sent a count over a period to
+   * search_emails (EXO-95694).
+   */
+  private static final String               LIST_EMAILS_BEFORE_95694 =
+                                                                     "7e4d0cdd6b2a468ac82869c91c5e7cf9bb157df09f040abdbc1146dc0a7bea8c";
+
+  /**
+   * The definition of get_unread_count every ref shipped before it named the
+   * mirror's limit and sent an unread question to search_emails (EXO-95694).
+   */
+  private static final String               UNREAD_COUNT_BEFORE_95694 =
+                                                                      "055819ce05e03837bfb2faee74d9b59f06e58b3e985d4891b17c470dba2f7524";
 
   /**
    * Each changed tool lists every earlier definition, the one feature/rtd
@@ -80,6 +95,29 @@ class AiToolDefinitionUpgradesTest {
       digests.forEach(digest -> assertTrue(digest.matches("[0-9a-f]{64}"), digest));
     });
     assertTrue(replaced.get("list_emails").contains(LIST_EMAILS_BEFORE_94363));
+    assertTrue(replaced.get("list_emails").contains(LIST_EMAILS_BEFORE_95694));
+    assertTrue(replaced.get("get_unread_count").contains(UNREAD_COUNT_BEFORE_95694));
+  }
+
+  /**
+   * get_unread_count says its figure is the mirror's, which can show 0 while
+   * the mail server holds unread emails, and sends the question whether the
+   * user has unread emails to search_emails; list_emails sends a count over a
+   * period to search_emails, which returns no bodies (EXO-95694). Mutant:
+   * either sentence dropped.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theCountToolsSendACountToTheServerSearch() throws Exception {
+    String unread = definitions().get("get_unread_count").path("description").asString();
+    assertTrue(unread.contains("it can show 0 unread while the mail server holds many"), unread);
+    assertTrue(unread.contains("use search_emails with unread = true, whose total_matches is the mail server's count"), unread);
+    assertTrue(unread.contains("give this tool's figure only as the mirror's"), unread);
+    String list = definitions().get("list_emails").path("description").asString();
+    assertTrue(list.contains("To count emails, or to say who sent them, over a day or a period, use search_emails with since_date"),
+               list);
+    assertTrue(list.contains("it counts on the mail server and returns no bodies"), list);
   }
 
   /**

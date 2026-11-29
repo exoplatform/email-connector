@@ -1,0 +1,243 @@
+/**
+ * Copyright (C) 2026 eXo Platform SAS
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <gnu.org/licenses>.
+ */
+package org.exoplatform.emailConnector.mcp;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The skills the email add-on ships, checked against the rules the assistant
+ * applies when it loads them, so that a broken skill fails the build instead
+ * of being skipped at start with a WARN, and against the rules email-counts
+ * carries (EXO-95694): unread and per-period counts come from search_emails on
+ * the mail server, from each email's envelope, and the synced copy's count is
+ * named as the copy's.
+ */
+class EmailSkillsTest {
+
+  private static final JsonMapper   MAPPER              = JsonMapper.builder().build();
+
+  /** The skills the index lists, in its order. */
+  private static final List<String> SKILLS              = List.of("email-counts");
+
+  /** The label the assistant's administration shows for the add-on. */
+  private static final String       ADDON               = "Email";
+
+  /** The Work Areas category the skills are filed under. */
+  private static final String       CATEGORY            = "workAreaCommunicationAndCalendarCategory";
+
+  /** The longest description the assistant accepts. */
+  private static final int          MAX_DESCRIPTION     = 1024;
+
+  /** The longest skill text the assistant applies (meeds.ai.skills.maxSkillLength). */
+  private static final int          MAX_SKILL_LENGTH    = 12000;
+
+  /**
+   * The tools the email-counts body names only to say a count never calls
+   * them: they carry each email's text.
+   */
+  private static final Set<String>  NAMED_NOT_CALLED    = Set.of("list_emails",
+                                                                 "get_email_full",
+                                                                 "get_email_by_id",
+                                                                 "get_email_thread");
+
+  /**
+   * The SHA-256 of the email-counts body as reviewed (EXO-95694): a change to
+   * any of its sentences fails this test until the rules below and this digest
+   * are updated together.
+   */
+  private static final String       EMAIL_COUNTS_BODY   = "ebf49e0607dbf26ad402776b9585b7e92bc1b6c9b42ec442c640ba394b763313";
+
+  /** A frontmatter line: a key, then its value, quoted or not. */
+  private static final Pattern      FRONTMATTER_LINE    = Pattern.compile("^\\s*([a-z-]+):\\s*(.*)$");
+
+  /**
+   * The index lists every shipped skill and names the add-on. Mutant: the
+   * skill removed from the index, or the add-on label changed.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theIndexListsEverySkill() throws Exception {
+    JsonNode index = MAPPER.readTree(resource("ai-skills.json"));
+    assertEquals(ADDON, index.path("addon").asString());
+    List<String> listed = new ArrayList<>();
+    index.path("skills").forEach(name -> listed.add(name.asString()));
+    assertEquals(SKILLS, listed);
+  }
+
+  /**
+   * Each skill is valid for the assistant: its name is its folder's, its
+   * description is set and short enough, its text fits the length the
+   * assistant applies, it applies to EVA alone (a second agent would leave it
+   * out of EVA's turns whenever that agent's specialist is not preselected),
+   * it is filed under the communication work area, its optional tools are
+   * among its allowed ones, every allowed tool is a read-only email tool, and
+   * every email tool its body names is allowed or named as never called for a
+   * count. Mutants: the name changed, a second agent added, an optional tool
+   * not allowed, a write tool allowed, a tool named in the body left out.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void everySkillIsValidForTheAssistant() throws Exception {
+    Map<String, JsonNode> tools = new HashMap<>();
+    MAPPER.readTree(resource("ai-tool-definitions.json"))
+          .path("tools")
+          .forEach(tool -> tools.put(tool.path("name").asString(), tool));
+    for (String name : SKILLS) {
+      String text = skill(name);
+      Map<String, String> frontmatter = frontmatter(text);
+      String body = body(text);
+      assertEquals(name, frontmatter.get("name"));
+      String description = frontmatter.get("description");
+      assertNotNull(description, name);
+      assertTrue(!description.isBlank() && description.length() <= MAX_DESCRIPTION, name);
+      assertTrue(text.length() <= MAX_SKILL_LENGTH, name + " " + text.length());
+      assertEquals(Set.of("COMPLETION"), words(frontmatter.get("exo-agents")), name);
+      assertEquals(CATEGORY, frontmatter.get("exo-category"), name);
+      Set<String> allowed = words(frontmatter.get("allowed-tools"));
+      assertTrue(allowed.containsAll(words(frontmatter.get("exo-optional-tools"))), name + " " + allowed);
+      for (String tool : allowed) {
+        assertTrue(tools.containsKey(tool), name + " allows " + tool + ", no email tool");
+        assertTrue(tools.get(tool).path("annotations").path("readOnlyHint").asBoolean(false),
+                   name + " allows " + tool + ", which writes");
+        assertFalse(tools.get(tool).path("require_approval").asBoolean(false), name + " allows " + tool);
+      }
+      for (String tool : tools.keySet()) {
+        if (Pattern.compile("\\b" + tool + "\\b").matcher(body).find()) {
+          assertTrue(allowed.contains(tool) || NAMED_NOT_CALLED.contains(tool),
+                     name + " names " + tool + " outside allowed-tools");
+        }
+      }
+    }
+  }
+
+  /**
+   * email-counts counts unread emails with search_emails unread = true and its
+   * total_matches, a period with since_date taken from the DATES block, never
+   * reads a body for a count, needs no sync, gives get_unread_count's figure
+   * only as the synced copy's, writes nothing, names a shared mailbox's count
+   * as its copy's, and leaves chat and notification questions to their own
+   * tools. Mutant: any of the sentences these asserts name dropped or
+   * reworded; the body's other wording is pinned by
+   * {@link #emailCountsBodyIsTheReviewedOne()}.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void emailCountsCountsOnTheMailServer() throws Exception {
+    String body = body(skill("email-counts"));
+    assertTrue(body.contains("search_emails with unread = true and limit 10"), body);
+    assertTrue(body.contains("Its total_matches is how many unread emails the server holds"), body);
+    assertTrue(body.contains("Call it only when search_emails fails, and then give its figure as the synced copy's"), body);
+    assertTrue(body.contains("search_emails with since_date, and until_date for a period that has ended, limit 50"), body);
+    assertTrue(body.contains("since_date is that day's date in the DATES block of your prompt"), body);
+    assertTrue(body.contains("When total_matches is larger than the hits, say the senders cover the newest ones only"), body);
+    assertTrue(body.contains("For a count, never list_emails, get_email_full, get_email_by_id or get_email_thread"), body);
+    assertTrue(body.contains("no refresh or sync is needed first"), body);
+    assertTrue(body.contains("never mark an email read or unread, archive, move, delete, send, reply or forward"), body);
+    assertTrue(body.contains("search_emails reads the user's synced copy of it, not its server"), body);
+    assertTrue(body.contains("Unread chat messages, unread notifications or what happened in spaces are not email"), body);
+    assertFalse(body.contains("sync_now"), "the body names no sync tool");
+  }
+
+  /**
+   * The email-counts body is the one reviewed (EXO-95694). Mutant: any
+   * character of the body changed.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void emailCountsBodyIsTheReviewedOne() throws Exception {
+    byte[] hash = MessageDigest.getInstance("SHA-256").digest(body(skill("email-counts")).getBytes(StandardCharsets.UTF_8));
+    assertEquals(EMAIL_COUNTS_BODY, HexFormat.of().formatHex(hash));
+  }
+
+  /**
+   * @param name a skill's name
+   * @return its SKILL.md text
+   * @throws Exception when it can't be read
+   */
+  private static String skill(String name) throws Exception {
+    try (InputStream input = resource("skills/" + name + "/SKILL.md")) {
+      assertNotNull(input, name + " is not shipped");
+      return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+  /**
+   * @param text a SKILL.md text
+   * @return its frontmatter's keys and values, metadata keys included,
+   *         quotes removed
+   */
+  private static Map<String, String> frontmatter(String text) {
+    Map<String, String> values = new HashMap<>();
+    for (String line : text.split("---", 3)[1].split("\n")) {
+      Matcher matcher = FRONTMATTER_LINE.matcher(line);
+      if (matcher.matches()) {
+        values.put(matcher.group(1), matcher.group(2).replaceAll("^\"|\"$", ""));
+      }
+    }
+    return values;
+  }
+
+  /**
+   * @param text a SKILL.md text
+   * @return what follows its frontmatter
+   */
+  private static String body(String text) {
+    return text.split("---", 3)[2];
+  }
+
+  /**
+   * @param value a space-separated list, possibly null
+   * @return its words
+   */
+  private static Set<String> words(String value) {
+    return value == null || value.isBlank() ? Set.of() : new HashSet<>(Arrays.asList(value.trim().split("\\s+")));
+  }
+
+  /**
+   * @param path a resource of the add-on's classpath
+   * @return its stream, or null when it is not shipped
+   */
+  private static InputStream resource(String path) {
+    return EmailMcpTool.class.getClassLoader().getResourceAsStream(path);
+  }
+}
