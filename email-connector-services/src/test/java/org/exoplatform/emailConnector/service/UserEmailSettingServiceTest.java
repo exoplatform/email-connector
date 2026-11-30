@@ -2758,7 +2758,7 @@ public class UserEmailSettingServiceTest {
 
   @ParameterizedTest
   @ValueSource(strings = { "+7", "007", "7" })
-  void storesConnectorIdInCanonicalForm(String posted) throws TokenServiceInitializationException {
+  void aWriteThatIsNotAConnectionStoresTheIdAsGiven(String posted) throws TokenServiceInitializationException {
     when(codecInitializer.getCodec()).thenReturn(mock(AbstractCodec.class));
     UserEmailSetting model = userEmailSetting();
     model.setEmailConnectorId(posted);
@@ -2768,7 +2768,31 @@ public class UserEmailSettingServiceTest {
     ArgumentCaptor<SettingValue> stored = ArgumentCaptor.forClass(SettingValue.class);
     verify(settingService).set(any(Context.class), any(Scope.class), anyString(), stored.capture());
     UserEmailSettingEntity persisted = JsonUtils.fromJsonString(stored.getValue().getValue().toString(), UserEmailSettingEntity.class);
-    assertEquals("7", persisted.getEmailConnectorId());
+    assertEquals(posted, persisted.getEmailConnectorId());
+  }
+
+  /**
+   * The sync's status update reads the setting and writes it back: an id stored in
+   * another form keeps that form, so the upgrade's selection still lists the user.
+   * Killed by the mutant that canonicalises the id on every write.
+   */
+  @Test
+  void aSyncStatusWriteKeepsAnIdInAnotherFormForTheUpgradeToFind() throws TokenServiceInitializationException {
+    when(codecInitializer.getCodec()).thenReturn(mock(AbstractCodec.class));
+    storedDocument("alice", "{\"emailConnectorId\":\"007\",\"emailAddress\":\"a@b.c\"}");
+    UserEmailSetting read = userEmailSettingService.getUserEmailSetting("alice");
+    read.setEmailSyncFailedAttemps(1);
+
+    userEmailSettingService.setUserEmailSetting(read, "alice", false);
+
+    ArgumentCaptor<SettingValue> written = ArgumentCaptor.forClass(SettingValue.class);
+    verify(settingService).set(any(Context.class), any(Scope.class), anyString(), written.capture());
+    String writtenJson = written.getValue().getValue().toString();
+    assertEquals("007", JsonUtils.fromJsonString(writtenJson, UserEmailSettingEntity.class).getEmailConnectorId());
+    when(settingService.getContextsByTypeAndScopeAndSettingName(anyString(), anyString(), anyString(), anyString(), anyInt(), anyInt()))
+        .thenReturn(List.of(Context.USER.id("alice")));
+    storedDocument("alice", writtenJson);
+    assertEquals(List.of("alice"), userEmailSettingService.getUsersWithNonCanonicalConnectorId());
   }
 
   @ParameterizedTest
@@ -2790,21 +2814,25 @@ public class UserEmailSettingServiceTest {
                             Context.USER.id("carol"),
                             Context.USER.id("dave"),
                             Context.USER.id("erin"),
-                            Context.USER.id("frank")));
+                            Context.USER.id("frank"),
+                            Context.USER.id("grace")));
     storedDocument("alice", "{\"emailConnectorId\":\"007\"}");
     storedDocument("bob", "{\"emailConnectorId\":\"7\"}");
     storedDocument("carol", "{\"emailConnectorId\":\"+8\"}");
     storedDocument("dave", "{\"emailConnectorId\":\"exchange\"}");
     storedDocument("erin", "{}");
     storedDocument("frank", "not json");
+    when(settingService.get(Context.USER.id("grace"), UserEmailSettingService.EMAIL_CONNECTOR_SCOPE, UserEmailSettingService.USER_EMAIL_SETTING_KEY))
+        .thenThrow(new IllegalStateException("db down"));
 
-    // the canonical id, a name that is no number, a document with no id and an unreadable one are left alone
-    assertEquals(List.of("alice", "carol"), userEmailSettingService.getUsersWithNonCanonicalConnectorId());
+    // the canonical id, a name that is no number, a document with no id and one that is
+    // not JSON are left alone; a user whose read fails is selected, for the run to count
+    assertEquals(List.of("alice", "carol", "grace"), userEmailSettingService.getUsersWithNonCanonicalConnectorId());
   }
 
   @Test
   @SneakyThrows
-  void aStoredIdInAnotherFormIsTheConnectorsOwnWhenConnecting() {
+  void aStoredIdInAnotherFormIsRefusedUntilTheUserConnectsAgainOrIsDisconnected() {
     when(featureService.isActiveFeature(EmailConnectorUtils.EMAIL_FEATURE)).thenReturn(true);
     EmailConnector seven = new EmailConnector();
     seven.setId(7L);
@@ -2812,13 +2840,20 @@ public class UserEmailSettingServiceTest {
     when(emailConnectorService.getEmailConnector(7L)).thenReturn(seven);
     storedDocument(TEST_USER, "{\"emailConnectorId\":\"007\",\"emailAddress\":\"a@b.c\"}");
 
-    assertTrue(userEmailSettingService.canConnect(7L, TEST_USER));
+    // as when stored ids were compared as text: their sync, send and settings stay refused
+    assertFalse(userEmailSettingService.canConnect(7L, TEST_USER));
   }
 
   @Test
   @SneakyThrows
-  void aRepeatConnectOfTheSameAccountStoredWithAnotherFormOfTheIdKeepsTheUsersMailAndShares() {
-    assertConnectBroadcastsCleanup("{\"emailConnectorId\":\"+1\",\"emailAddress\":\"Eric@bm.example.org\"}", false);
+  void aConnectThroughTheProviderIsRefusedWhileTheStoredIdIsInAnotherForm() {
+    when(featureService.isActiveFeature(EmailConnectorUtils.EMAIL_FEATURE)).thenReturn(true);
+    when(emailConnectorService.getEmailConnector(1L)).thenReturn(providerBackedConnector());
+    storedDocument(TEST_USER, "{\"emailConnectorId\":\"+1\",\"emailAddress\":\"Eric@bm.example.org\"}");
+
+    assertThrows(IllegalAccessException.class, () -> userEmailSettingService.connectThroughProvider(1L, TEST_USER));
+
+    verify(settingService, never()).set(any(Context.class), any(Scope.class), anyString(), any());
   }
 
   @Test

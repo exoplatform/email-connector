@@ -41,6 +41,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.fasterxml.jackson.core.JsonParseException;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -641,6 +643,28 @@ class EmailManagedDisconnectionServiceTest {
     verify(userEmailSettingService).deleteUserEmailSetting("alice");
     verify(userEmailSettingService).deleteUserEmailSetting("bob");
     verify(userEmailSettingService, never()).deleteUserEmailSetting("carol");
+  }
+
+  /**
+   * A user whose setting cannot be read at their turn stays connected and is counted, so
+   * the upgrade runs again; a setting that is not JSON is skipped and not counted, or it
+   * would fail every run. Killed by the mutants that delete on a failed read, or do not
+   * count it.
+   */
+  @Test
+  void theNonCanonicalRunCountsAUserWhoseSettingCannotBeReadAndSkipsOneThatIsNotJson() throws Exception {
+    when(userEmailSettingService.getUsersWithNonCanonicalConnectorId()).thenReturn(List.of("alice", "bob", "carol"));
+    when(userEmailSettingService.getStoredEmailConnectorId("alice")).thenThrow(new IllegalStateException("db down"));
+    when(userEmailSettingService.getStoredEmailConnectorId("bob")).thenAnswer(invocation -> {
+      throw new JsonParseException(null, "not json");
+    });
+    when(userEmailSettingService.getStoredEmailConnectorId("carol")).thenReturn("007");
+
+    assertEquals(1, service.disconnectUsersWithNonCanonicalConnectorId());
+
+    verify(userEmailSettingService, never()).deleteUserEmailSetting("alice");
+    verify(userEmailSettingService, never()).deleteUserEmailSetting("bob");
+    verify(userEmailSettingService).deleteUserEmailSetting("carol");
   }
 
   /**

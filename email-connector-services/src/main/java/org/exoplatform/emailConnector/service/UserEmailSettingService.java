@@ -38,6 +38,8 @@ import javax.mail.Store;
 
 import org.apache.commons.lang3.StringUtils;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -228,6 +230,13 @@ public class UserEmailSettingService {
       throw new IllegalAccessException(String.format(USER_NOT_ALLOWED_FOR_CONNECT_EMAIL_SETTING_MESSAGE, username));
     }
     keepStoredPasswordWhenLeftBlank(userEmailSetting, username);
+    // A connection stores the connector's number in its canonical form, however it was
+    // posted. Only a connection does: a write that is not one keeps the stored form, so
+    // the disconnection of the users stored in another form still finds them.
+    String canonicalConnectorId = EmailConnectorUtils.canonicalConnectorId(userEmailSetting.getEmailConnectorId());
+    if (canonicalConnectorId != null) {
+      userEmailSetting.setEmailConnectorId(canonicalConnectorId);
+    }
     Store store = null;
     try {
       store = connectWithTypedCredentials(userEmailSetting,
@@ -564,15 +573,15 @@ public class UserEmailSettingService {
    * sends this field; nothing today legitimately needs it set, so it is always
    * persisted as {@code null}, which reads as "use the administration-wide period".
    *
+   * <p>
+   * The connector id is stored as given: a read-modify-write writer, the sync's status
+   * update first of all, hands back the form it read. The connect paths store the
+   * canonical form.
+   *
    * @param userEmailSetting userEmailSetting to set
    * @param username user setting the user email setting
    */
   public void setUserEmailSetting(UserEmailSetting userEmailSetting, String username, boolean broadcast) {
-    // Stored as the connector's number, however it was written, so every reader finds it.
-    String canonicalConnectorId = EmailConnectorUtils.canonicalConnectorId(userEmailSetting.getEmailConnectorId());
-    if (canonicalConnectorId != null) {
-      userEmailSetting.setEmailConnectorId(canonicalConnectorId);
-    }
     String encodedPassword = encodePassword(userEmailSetting.getEmailPassword());
     if (encodedPassword == null && userEmailSetting.isPasswordUnreadable()) {
       // The model came from a read whose decode failed (a codec the instance cannot
@@ -989,8 +998,10 @@ public class UserEmailSettingService {
    * {@link EmailManagedDisconnectionService#disconnectUsersWithNonCanonicalConnectorId()}
    * disconnects them.
    *
-   * @return the users to disconnect; a user whose document cannot be read is logged
-   *         and left out
+   * @return the users to disconnect; a user whose document cannot be read is selected
+   *         too, so that the run counts them as left connected while the read fails;
+   *         a document that is not JSON carries no id to judge and is left out, or it
+   *         would fail every run
    */
   public List<String> getUsersWithNonCanonicalConnectorId() {
     List<Context> contexts =
@@ -1011,10 +1022,14 @@ public class UserEmailSettingService {
     } catch (Exception e) {
       // Exception, not RuntimeException: a malformed document surfaces as Jackson's
       // checked exception, thrown sneakily. One unreadable user must not fail the walk.
-      LOG.warn("Cannot read the mail setting of user {}; left out of the users with a non-canonical connector id",
-               username,
-               e);
-      return false;
+      if (e instanceof JsonProcessingException) {
+        LOG.warn("The mail setting of user {} is not JSON; no connector id to judge, left out of the users with a non-canonical connector id",
+                 username,
+                 e);
+        return false;
+      }
+      LOG.warn("Cannot read the mail setting of user {}; selected with the users with a non-canonical connector id", username, e);
+      return true;
     }
   }
 
@@ -1453,8 +1468,15 @@ public class UserEmailSettingService {
     return emailConnector != null && emailConnector.isActive();
   }
 
+  /**
+   * Whether the user is connected to a connector: their stored id is the connector's
+   * number in its canonical form. A number stored in another form ({@code "007"},
+   * {@code "+7"}) is not a connection, as when stored ids were compared as text: such a
+   * user stays refused, their sync included, until they connect again or the upgrade
+   * disconnects them ({@link EmailManagedDisconnectionService#disconnectUsersWithNonCanonicalConnectorId()}).
+   */
   private boolean isEmailConnectorUserConnected(long emailConnectorId, UserEmailSetting userEmailSetting) {
-    return EmailConnectorUtils.sameConnector(userEmailSetting.getEmailConnectorId(), emailConnectorId);
+    return String.valueOf(emailConnectorId).equals(userEmailSetting.getEmailConnectorId());
   }
 
   /**
