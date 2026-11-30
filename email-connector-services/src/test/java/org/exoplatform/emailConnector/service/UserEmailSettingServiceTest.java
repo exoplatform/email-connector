@@ -2832,7 +2832,7 @@ public class UserEmailSettingServiceTest {
 
   @Test
   @SneakyThrows
-  void aStoredIdInAnotherFormIsRefusedUntilTheUserConnectsAgainOrIsDisconnected() {
+  void aStoredIdInAnotherFormIsRefusedUntilTheUpgradeDisconnectsTheUserOrTheConnectorIsDeactivated() {
     when(featureService.isActiveFeature(EmailConnectorUtils.EMAIL_FEATURE)).thenReturn(true);
     EmailConnector seven = new EmailConnector();
     seven.setId(7L);

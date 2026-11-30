@@ -1472,8 +1472,9 @@ public class UserEmailSettingService {
    * Whether the user is connected to a connector: their stored id is the connector's
    * number in its canonical form. A number stored in another form ({@code "007"},
    * {@code "+7"}) is not a connection, as when stored ids were compared as text: such a
-   * user stays refused, their sync included, until they connect again or the upgrade
-   * disconnects them ({@link EmailManagedDisconnectionService#disconnectUsersWithNonCanonicalConnectorId()}).
+   * user stays refused, their sync and their connections included, until the upgrade
+   * disconnects them ({@link EmailManagedDisconnectionService#disconnectUsersWithNonCanonicalConnectorId()}),
+   * or their connector is deactivated or deleted.
    */
   private boolean isEmailConnectorUserConnected(long emailConnectorId, UserEmailSetting userEmailSetting) {
     return String.valueOf(emailConnectorId).equals(userEmailSetting.getEmailConnectorId());
