@@ -17,7 +17,8 @@
 package org.exoplatform.emailConnector.service;
 
 import java.util.List;
-import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -25,10 +26,13 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.emailConnector.utils.EmailConnectorUtils;
 import org.exoplatform.services.connector.credentials.managed.ManagedConnectorService;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -129,6 +133,41 @@ public class EmailManagedDisconnectionService {
     executor.execute(() -> disconnectAllNow(emailConnectorId));
   }
 
+  /**
+   * Disconnects the users whose stored connector id is a number written in another
+   * form than its canonical one ({@link UserEmailSettingService#getUsersWithNonCanonicalConnectorId()}),
+   * and waits for the run to end. While stored ids were compared as text, such a user
+   * was left out of {@link #disconnectAllUsersOf(long)} and of the cleanup of a deleted
+   * connector; a one-shot data upgrade calls this method to catch them up. A user on a
+   * connector that did not change is disconnected too: the two cannot be told apart.
+   * <p>
+   * The run executes on the executor's thread, in the request lifecycles
+   * {@link #reconcileNow()} describes, not in the caller's: an upgrade runs inside a
+   * request lifecycle of its own, which would hold every user's turn in one persistence
+   * context. A user who reconnected since the selection is left alone; the time
+   * between that check and the delete remains, as no lock is shared with the connect
+   * paths, so a user who saves a new connection in between loses it. A failed
+   * disconnection is logged without abandoning the others.
+   * <p>
+   * The call waits for its run on the executor. When the server stops while another
+   * run is ahead of this one, {@link #stop()} drops this one before it starts, and the
+   * caller waits until its own thread is interrupted.
+   *
+   * @return the number of users left connected, so that the caller tries again: their
+   *         disconnection failed, or their setting could not be read; a setting that
+   *         is not JSON carries no id to judge and is not counted
+   * @throws InterruptedException when the caller is interrupted while it waits
+   * @throws ExecutionException when the selection fails: nobody is disconnected
+   */
+  public int disconnectUsersWithNonCanonicalConnectorId() throws InterruptedException, ExecutionException {
+    return CompletableFuture.supplyAsync(this::disconnectNonCanonicalNow, executor).get();
+  }
+
+  /**
+   * Stops the executor. A run still queued behind another is dropped before it starts:
+   * the caller of {@link #disconnectUsersWithNonCanonicalConnectorId()} waiting for it
+   * then waits until its own thread is interrupted, as the server's stop does.
+   */
   @PreDestroy
   public void stop() {
     if (executor instanceof ExecutorService service) {
@@ -172,6 +211,28 @@ public class EmailManagedDisconnectionService {
     return (int) users.stream()
                       .filter(user -> inItsOwnLifecycle(() -> isStillOn(user, connectorId) && disconnectNow(user)))
                       .count();
+  }
+
+  /**
+   * Disconnects the users whose stored connector id is not in its canonical form, one by
+   * one, each one checked again when their turn comes ({@link #isStillNonCanonical(String)}),
+   * in the request lifecycles {@link #reconcileNow()} describes.
+   *
+   * @return the number of users left connected: their setting could not be read, or
+   *         their disconnection failed
+   */
+  int disconnectNonCanonicalNow() {
+    List<String> users = inItsOwnLifecycle(userEmailSettingService::getUsersWithNonCanonicalConnectorId);
+    int failed = 0;
+    for (String user : users) {
+      if (Boolean.FALSE.equals(inItsOwnLifecycle(() -> nonCanonicalTurn(user)))) {
+        failed++;
+      }
+    }
+    LOG.info("{} of {} users with a non-canonical mail connector id left connected, their setting unreadable or their disconnection failed",
+             failed,
+             users.size());
+    return failed;
   }
 
   /**
@@ -228,10 +289,58 @@ public class EmailManagedDisconnectionService {
    */
   boolean isStillOn(String username, String connectorId) {
     try {
-      return connectorId.equals(userEmailSettingService.getStoredEmailConnectorId(username));
+      return EmailConnectorUtils.sameConnector(userEmailSettingService.getStoredEmailConnectorId(username), connectorId);
     } catch (Exception e) {
       // Exception, not RuntimeException: see isStillNoLongerManaged.
       LOG.warn("Cannot read the mail setting of user {}; left connected to connector {}", username, connectorId, e);
+      return false;
+    }
+  }
+
+  /**
+   * One user's turn in the non-canonical run: their stored id is read again, and the
+   * user is disconnected when it is still a number in another form. A user who
+   * reconnected, or disconnected, during the run is left alone. The time between this
+   * read and the delete remains: no lock is shared with the connect paths, so a user
+   * who saves a new connection in between loses it.
+   *
+   * @param username the eXo login the run selected
+   * @return false when the user is left connected and the run is to be tried again:
+   *         their setting could not be read, or their disconnection failed; true when
+   *         they were disconnected, had nothing left to disconnect, or their setting is
+   *         not JSON and carries no id to judge
+   */
+  boolean nonCanonicalTurn(String username) {
+    String stored;
+    try {
+      stored = userEmailSettingService.getStoredEmailConnectorId(username);
+    } catch (Exception e) {
+      // Exception, not RuntimeException: see isStillNoLongerManaged.
+      if (e instanceof JsonProcessingException) {
+        LOG.warn("The mail setting of user {} is not JSON; no connector id to judge, left alone", username, e);
+        return true;
+      }
+      LOG.warn("Cannot read the mail setting of user {}; left connected, counted for the next run", username, e);
+      return false;
+    }
+    String canonical = EmailConnectorUtils.canonicalConnectorId(stored);
+    return canonical == null || canonical.equals(stored) || disconnectNonCanonical(username);
+  }
+
+  /**
+   * Disconnects one user whose stored connector id is not in its canonical form,
+   * logging a failure rather than throwing it, as {@link #disconnectNow(String)} does.
+   *
+   * @param username the eXo login to disconnect
+   * @return true when the user was disconnected
+   */
+  boolean disconnectNonCanonical(String username) {
+    try {
+      userEmailSettingService.deleteUserEmailSetting(username);
+      LOG.info("User {} disconnected from their mail connector: its stored id was not in its canonical form", username);
+      return true;
+    } catch (Exception e) {
+      LOG.warn("Cannot disconnect user {} from their mail connector, whose stored id is not in its canonical form", username, e);
       return false;
     }
   }
@@ -248,7 +357,7 @@ public class EmailManagedDisconnectionService {
    */
   boolean isNoLongerManaged(String username, Long designation, List<String> excludedGroups) {
     Long governing = managedConnectorService.designatedConnectorFor(designation, excludedGroups, username);
-    return governing == null || !Objects.equals(String.valueOf(governing), userEmailSettingService.getStoredEmailConnectorId(username));
+    return governing == null || !EmailConnectorUtils.sameConnector(userEmailSettingService.getStoredEmailConnectorId(username), governing);
   }
 
   /**
