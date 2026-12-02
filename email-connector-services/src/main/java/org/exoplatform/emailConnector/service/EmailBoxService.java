@@ -106,6 +106,7 @@ import jakarta.mail.search.ComparisonTerm;
 import jakarta.mail.search.FlagTerm;
 import jakarta.mail.search.FromStringTerm;
 import jakarta.mail.search.MessageIDTerm;
+import jakarta.mail.search.NotTerm;
 import jakarta.mail.search.OrTerm;
 import jakarta.mail.search.ReceivedDateTerm;
 import jakarta.mail.search.SearchException;
@@ -128,6 +129,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import org.eclipse.angus.mail.iap.Argument;
+import org.eclipse.angus.mail.iap.ProtocolException;
 import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.AppendUID;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -135,6 +137,9 @@ import org.eclipse.angus.mail.imap.IMAPMessage;
 import org.eclipse.angus.mail.imap.IMAPStore;
 import org.eclipse.angus.mail.imap.ResyncData;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder;
+import org.eclipse.angus.mail.imap.protocol.IMAPProtocol;
+import org.eclipse.angus.mail.imap.protocol.MessageSet;
+import org.eclipse.angus.mail.imap.protocol.SearchSequence;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSenderFailedException;
@@ -16996,11 +17001,12 @@ public class EmailBoxService {
         Message[] byUid = ((UIDFolder) remoteFolder).getMessagesByUID(restrictedUids);
         Message[] categorized = byUid == null ? new Message[0]
                                               : Arrays.stream(byUid).filter(Objects::nonNull).toArray(Message[]::new);
-        found = searchTerm == null || categorized.length == 0 ? categorized : remoteFolder.search(searchTerm, categorized);
+        found = searchTerm == null || categorized.length == 0 ? categorized
+                                                               : searchFolder(remoteFolder, searchTerm, categorized);
       } else {
         // The attachment criterion alone leaves no term: the newest messages of the folder
         // are examined instead (see below), never the whole folder.
-        found = searchTerm == null ? newestMessages(remoteFolder, ATTACHMENT_SCAN_LIMIT) : remoteFolder.search(searchTerm);
+        found = searchTerm == null ? newestMessages(remoteFolder, ATTACHMENT_SCAN_LIMIT) : searchFolder(remoteFolder, searchTerm, null);
       }
       if (found != null && found.length > 0 && StringUtils.isNotBlank(criteria.getMessageId())) {
         // The server's HEADER search is a substring match: only the exact id is this mail.
@@ -17441,6 +17447,114 @@ public class EmailBoxService {
       return null;
     }
     return terms.size() == 1 ? terms.get(0) : new AndTerm(terms.toArray(new SearchTerm[0]));
+  }
+
+  /**
+   * Runs an IMAP {@code SEARCH} of the whole folder, or of the given messages only, so
+   * that a text with accents or any other non-ASCII character reaches the server intact
+   * (EXO-96058).
+   * <p>
+   * JavaMail enables UTF-8 on every server that advertises {@code UTF8=ACCEPT} or
+   * {@code UTF8=ONLY}, and then sends a search text as a quoted string with no
+   * {@code CHARSET}, but writes each of its characters as one byte: « é » leaves as the
+   * ISO-8859-1 byte {@code E9}, which is not UTF-8, and the server answers
+   * {@code BAD Could not parse command}. On such a session the search is run at the
+   * protocol level with the text terms of {@link #utf8WireTerm(SearchTerm)}, whose
+   * characters are the text's UTF-8 bytes. It is never handed to
+   * {@link Folder#search(SearchTerm)}, which on a refusal matches the messages on the
+   * client with the term it was given and would then find nothing: a refusal is an
+   * error here. An ASCII term, a session without UTF-8 (JavaMail then sends
+   * {@code CHARSET UTF-8} with literals, which is correct) and a folder that is not IMAP
+   * keep the plain folder search.
+   * </p>
+   *
+   * @param folder the open folder
+   * @param term the search term, not null
+   * @param among the messages to search among, or {@code null} for the whole folder
+   * @return the matching messages, in mailbox order
+   * @throws MessagingException when the server refuses the search or cannot be reached
+   */
+  static Message[] searchFolder(Folder folder, SearchTerm term, Message[] among) throws MessagingException {
+    if (!(folder instanceof IMAPFolder imapFolder) || SearchSequence.isAscii(term)) {
+      return among == null ? folder.search(term) : folder.search(term, among);
+    }
+    Object found = imapFolder.doCommand(protocol -> utf8Search(protocol, term, among));
+    if (found == null) {
+      return among == null ? folder.search(term) : folder.search(term, among);
+    }
+    int[] numbers = (int[]) found;
+    Message[] messages = new Message[numbers.length];
+    for (int i = 0; i < numbers.length; i++) {
+      messages[i] = folder.getMessage(numbers[i]);
+    }
+    return messages;
+  }
+
+  /**
+   * The protocol-level search of {@link #searchFolder(Folder, SearchTerm, Message[])} on a
+   * session that enabled UTF-8.
+   *
+   * @param protocol the folder's protocol
+   * @param term the search term, as built
+   * @param among the messages to search among, or {@code null} for the whole folder
+   * @return the matching message numbers, or {@code null} when the session has not
+   *         enabled UTF-8
+   * @throws ProtocolException when the server refuses the search, or when JavaMail cannot
+   *           write one of its terms
+   */
+  static int[] utf8Search(IMAPProtocol protocol, SearchTerm term, Message[] among) throws ProtocolException {
+    if (!protocol.supportsUtf8()) {
+      return null; // NOSONAR the caller reads null as « no UTF-8 », an empty array as « no match »
+    }
+    SearchTerm wireTerm = utf8WireTerm(term);
+    try {
+      if (among == null) {
+        return protocol.search(wireTerm);
+      }
+      int[] numbers = Arrays.stream(among).mapToInt(Message::getMessageNumber).sorted().toArray();
+      return numbers.length == 0 ? new int[0] : protocol.search(MessageSet.createMessageSets(numbers), wireTerm);
+    } catch (SearchException e) {
+      throw new ProtocolException(e.getMessage(), e);
+    }
+  }
+
+  /**
+   * The search term as JavaMail must be given it on a session that enabled UTF-8
+   * (EXO-96058): the same term, each subject, body, sender and recipient text replaced by
+   * a string whose characters are that text's UTF-8 bytes, which is what JavaMail's
+   * one-byte-per-character writer then puts on the wire. An ASCII text is unchanged, and
+   * so is every other term: a Message-ID is ASCII, and flags and dates carry no text.
+   *
+   * @param term the term, as built
+   * @return the term to send on a UTF-8 session
+   */
+  static SearchTerm utf8WireTerm(SearchTerm term) {
+    if (term instanceof AndTerm andTerm) {
+      return new AndTerm(Arrays.stream(andTerm.getTerms()).map(EmailBoxService::utf8WireTerm).toArray(SearchTerm[]::new));
+    } else if (term instanceof OrTerm orTerm) {
+      return new OrTerm(Arrays.stream(orTerm.getTerms()).map(EmailBoxService::utf8WireTerm).toArray(SearchTerm[]::new));
+    } else if (term instanceof NotTerm notTerm) {
+      return new NotTerm(utf8WireTerm(notTerm.getTerm()));
+    } else if (term instanceof SubjectTerm subjectTerm) {
+      return new SubjectTerm(utf8WireText(subjectTerm.getPattern()));
+    } else if (term instanceof BodyTerm bodyTerm) {
+      return new BodyTerm(utf8WireText(bodyTerm.getPattern()));
+    } else if (term instanceof FromStringTerm fromTerm) {
+      return new FromStringTerm(utf8WireText(fromTerm.getPattern()));
+    } else if (term instanceof RecipientStringTerm recipientTerm) {
+      return new RecipientStringTerm(recipientTerm.getRecipientType(), utf8WireText(recipientTerm.getPattern()));
+    }
+    return term;
+  }
+
+  /**
+   * A text as a string whose characters are its UTF-8 bytes, one character per byte.
+   *
+   * @param text the text
+   * @return the same text, re-encoded for JavaMail's one-byte-per-character writer
+   */
+  static String utf8WireText(String text) {
+    return new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
   }
 
   /**
