@@ -22,7 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +34,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -85,6 +89,23 @@ class EmailSkillsTest {
    */
   private static final String       EMAIL_COUNTS_BODY   = "3915cde522380f0c2b3c2c216707abf360394a72570e42f6b5bc25714124b157";
 
+  /**
+   * The English chat bundle, in the webapps module, where the assistant reads
+   * a shipped skill's title in the reader's language (EXO-95865) and Crowdin
+   * translates it.
+   */
+  private static final Path         CHAT_BUNDLE         = Path.of("..",
+                                                                  "email-connector-webapps",
+                                                                  "src",
+                                                                  "main",
+                                                                  "resources",
+                                                                  "locale",
+                                                                  "portlet",
+                                                                  "AiAgentChat_en.properties");
+
+  /** The key of a shipped skill's title in the chat bundle, as the assistant reads it. */
+  private static final String       SKILL_TITLE_KEY     = "AiAgentChat.skill.%s.title";
+
   /** The frontmatter keys the assistant reads, outside metadata. */
   private static final Set<String>  TOP_LEVEL_KEYS      = Set.of("name", "description", "allowed-tools", "metadata");
 
@@ -101,6 +122,32 @@ class EmailSkillsTest {
     List<String> listed = new ArrayList<>();
     index.path("skills").forEach(name -> listed.add(name.asString()));
     assertEquals(SKILLS, listed);
+  }
+
+  /**
+   * Every skill the index lists has its title in the English chat bundle
+   * (EXO-95865), where Crowdin translates it, and that title is the skill
+   * file's own exo-title, so an English reader reads the same title through
+   * either. Mutants: a key removed; a title changed in one place only.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void everySkillHasItsTitleInTheEnglishBundle() throws Exception {
+    Properties bundle = new Properties();
+    try (Reader reader = Files.newBufferedReader(CHAT_BUNDLE, StandardCharsets.UTF_8)) {
+      bundle.load(reader);
+    }
+    JsonNode skills = MAPPER.readTree(resource("ai-skills.json")).path("skills");
+    assertFalse(skills.isEmpty());
+    for (JsonNode node : skills) {
+      String name = node.asString();
+      Object metadata = frontmatter(skill(name)).get("metadata");
+      assertTrue(metadata instanceof Map, name + " metadata is not a mapping");
+      Object title = ((Map<?, ?>) metadata).get("exo-title");
+      assertTrue(title instanceof String, name + " has no exo-title");
+      assertEquals(title, bundle.getProperty(SKILL_TITLE_KEY.formatted(name)), name + " has another title in the English bundle");
+    }
   }
 
   /**
