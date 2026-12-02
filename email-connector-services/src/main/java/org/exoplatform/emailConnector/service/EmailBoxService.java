@@ -129,6 +129,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import org.eclipse.angus.mail.iap.Argument;
+import org.eclipse.angus.mail.iap.BadCommandException;
+import org.eclipse.angus.mail.iap.CommandFailedException;
 import org.eclipse.angus.mail.iap.ProtocolException;
 import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.AppendUID;
@@ -138,8 +140,9 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.eclipse.angus.mail.imap.ResyncData;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder;
 import org.eclipse.angus.mail.imap.protocol.IMAPProtocol;
-import org.eclipse.angus.mail.imap.protocol.MessageSet;
+import org.eclipse.angus.mail.imap.protocol.IMAPResponse;
 import org.eclipse.angus.mail.imap.protocol.SearchSequence;
+import org.eclipse.angus.mail.imap.protocol.UIDSet;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSenderFailedException;
@@ -17104,7 +17107,7 @@ public class EmailBoxService {
       // input owes the caller a 400 with a code they can act on, not the generic 500
       // the catch-all below would produce.
       //
-      // Reachable only with mail.imaps.throwsearchexception=true, which we do NOT set
+      // From Folder.search, reachable only with mail.imaps.throwsearchexception=true, which we do NOT set
       // today: IMAPFolder.search swallows both CommandFailedException ("unsupported
       // charset or search criterion") and SearchException by default and falls back to
       // Folder.search — a CLIENT-side scan that pulls the whole folder down to match
@@ -17115,6 +17118,8 @@ public class EmailBoxService {
       // alone — the same Session serves the sync and the archive thread-completion
       // search, which would start throwing where they now degrade. Mapped here so the
       // contract is already right the day it is flipped.
+      // The UTF-8 search of searchFolder (EXO-96058) already throws it when the server
+      // refuses a search with accents.
       LOG.debug("Search criteria refused by the server for folder {} and user {}", folder, username, e);
       throw new IllegalArgumentException("emailConnector.search.criteriaNotSupported");
     } catch (Exception e) {
@@ -17462,68 +17467,148 @@ public class EmailBoxService {
    * protocol level with the text terms of {@link #utf8WireTerm(SearchTerm)}, whose
    * characters are the text's UTF-8 bytes. It is never handed to
    * {@link Folder#search(SearchTerm)}, which on a refusal matches the messages on the
-   * client with the term it was given and would then find nothing: a refusal is an
-   * error here. An ASCII term, a session without UTF-8 (JavaMail then sends
+   * client with the term it was given and would then find nothing: a refusal is a
+   * {@link SearchException} here, which the search maps to its « criteria not supported »
+   * answer. An ASCII term, a session without UTF-8 (JavaMail then sends
    * {@code CHARSET UTF-8} with literals, which is correct) and a folder that is not IMAP
    * keep the plain folder search.
    * </p>
    *
-   * @param folder the open folder
+   * @param folder a folder this request just opened, with no {@code EXPUNGE} read since: the
+   *          whole-folder search maps its sequence numbers as message numbers
    * @param term the search term, not null
    * @param among the messages to search among, or {@code null} for the whole folder
    * @return the matching messages, in mailbox order
-   * @throws MessagingException when the server refuses the search or cannot be reached
+   * @throws MessagingException when the search cannot be run; a {@link SearchException}
+   *           when the server refuses it
    */
   static Message[] searchFolder(Folder folder, SearchTerm term, Message[] among) throws MessagingException {
     if (!(folder instanceof IMAPFolder imapFolder) || SearchSequence.isAscii(term)) {
       return among == null ? folder.search(term) : folder.search(term, among);
     }
-    Object found = imapFolder.doCommand(protocol -> utf8Search(protocol, term, among));
+    long[] amongUids = among == null ? null : uidsOf(imapFolder, among);
+    Object found;
+    try {
+      found = imapFolder.doCommand(protocol -> utf8Search(protocol, term, amongUids));
+    } catch (MessagingException e) {
+      if (isRefusal(e)) {
+        SearchException refused = new SearchException(e.getMessage());
+        refused.setNextException(e);
+        throw refused;
+      }
+      throw e;
+    }
     if (found == null) {
       return among == null ? folder.search(term) : folder.search(term, among);
     }
-    int[] numbers = (int[]) found;
-    Message[] messages = new Message[numbers.length];
-    for (int i = 0; i < numbers.length; i++) {
-      messages[i] = folder.getMessage(numbers[i]);
+    long[] hits = (long[]) found;
+    if (hits.length == 0) {
+      return new Message[0];
     }
-    return messages;
+    if (among == null) {
+      // Sequence numbers of a folder this request just opened: no EXPUNGE was read between
+      // its SELECT and this SEARCH, so they are its message numbers, mapped with no round-trip.
+      Message[] messages = new Message[hits.length];
+      for (int i = 0; i < hits.length; i++) {
+        messages[i] = folder.getMessage((int) hits[i]);
+      }
+      return messages;
+    }
+    return Arrays.stream(imapFolder.getMessagesByUID(hits)).filter(Objects::nonNull).toArray(Message[]::new);
+  }
+
+  /**
+   * The UIDs of the messages a search is restricted to, in ascending order, leaving out
+   * an expunged one: a UID, unlike a message number, names the same message whatever
+   * another client expunged meanwhile.
+   *
+   * @param folder the open folder
+   * @param among the messages
+   * @return their UIDs, ascending and distinct
+   * @throws MessagingException when a UID cannot be read
+   */
+  static long[] uidsOf(IMAPFolder folder, Message[] among) throws MessagingException {
+    List<Long> uids = new ArrayList<>(among.length);
+    for (Message message : among) {
+      if (!message.isExpunged()) {
+        uids.add(folder.getUID(message));
+      }
+    }
+    return uids.stream().mapToLong(Long::longValue).sorted().distinct().toArray();
+  }
+
+  /**
+   * Whether the server refused a search: a {@code NO} or {@code BAD} answer, or a term
+   * JavaMail cannot write, anywhere in the exception's causes.
+   *
+   * @param e the exception
+   * @return true when the search was refused, false when it could not be run
+   */
+  static boolean isRefusal(Throwable e) {
+    for (Throwable cause = e; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+      if (cause instanceof CommandFailedException || cause instanceof BadCommandException || cause instanceof SearchException) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
    * The protocol-level search of {@link #searchFolder(Folder, SearchTerm, Message[])} on a
-   * session that enabled UTF-8.
+   * session that enabled UTF-8, written by JavaMail's own serializer with the term of
+   * {@link #utf8WireTerm(SearchTerm)}: a {@code SEARCH} of the whole folder, whose
+   * sequence numbers map to messages with no round-trip, or a {@code UID SEARCH} of the
+   * given UIDs only, which name the same messages whatever another client expunged.
    *
    * @param protocol the folder's protocol
    * @param term the search term, as built
-   * @param among the messages to search among, or {@code null} for the whole folder
-   * @return the matching message numbers, or {@code null} when the session has not
-   *         enabled UTF-8
+   * @param among the UIDs to search among, or {@code null} for the whole folder
+   * @return the matching sequence numbers (whole folder) or UIDs (given UIDs), ascending,
+   *         or {@code null} when the session has not enabled UTF-8
    * @throws ProtocolException when the server refuses the search, or when JavaMail cannot
    *           write one of its terms
    */
-  static int[] utf8Search(IMAPProtocol protocol, SearchTerm term, Message[] among) throws ProtocolException {
+  static long[] utf8Search(IMAPProtocol protocol, SearchTerm term, long[] among) throws ProtocolException {
     if (!protocol.supportsUtf8()) {
       return null; // NOSONAR the caller reads null as « no UTF-8 », an empty array as « no match »
     }
-    SearchTerm wireTerm = utf8WireTerm(term);
+    if (among != null && among.length == 0) {
+      return new long[0];
+    }
+    Argument args;
     try {
-      if (among == null) {
-        return protocol.search(wireTerm);
-      }
-      int[] numbers = Arrays.stream(among).mapToInt(Message::getMessageNumber).sorted().toArray();
-      return numbers.length == 0 ? new int[0] : protocol.search(MessageSet.createMessageSets(numbers), wireTerm);
-    } catch (SearchException e) {
+      args = new SearchSequence(protocol).generateSequence(utf8WireTerm(term), null);
+    } catch (SearchException | IOException e) {
       throw new ProtocolException(e.getMessage(), e);
     }
+    if (among != null) {
+      args.writeAtom("UID");
+      args.writeAtom(UIDSet.toString(UIDSet.createUIDSets(among)));
+    }
+    Response[] responses = protocol.command(among == null ? "SEARCH" : "UID SEARCH", args);
+    Response result = responses[responses.length - 1];
+    List<Long> hits = new ArrayList<>();
+    if (result.isOK()) {
+      for (Response response : responses) {
+        if (response instanceof IMAPResponse imapResponse && imapResponse.keyEquals("SEARCH")) {
+          for (long hit = imapResponse.readLong(); hit != -1; hit = imapResponse.readLong()) {
+            hits.add(hit);
+          }
+        }
+      }
+    }
+    protocol.notifyResponseHandlers(responses);
+    protocol.handleResult(result);
+    return hits.stream().mapToLong(Long::longValue).sorted().toArray();
   }
 
   /**
    * The search term as JavaMail must be given it on a session that enabled UTF-8
    * (EXO-96058): the same term, each subject, body, sender and recipient text replaced by
    * a string whose characters are that text's UTF-8 bytes, which is what JavaMail's
-   * one-byte-per-character writer then puts on the wire. An ASCII text is unchanged, and
-   * so is every other term: a Message-ID is ASCII, and flags and dates carry no text.
+   * one-byte-per-character writer then puts on the wire. A Message-ID is re-encoded too,
+   * since the caller gives it and RFC 6532 allows UTF-8 in one. An ASCII text is
+   * unchanged, and so is every other term: flags and dates carry no text.
    *
    * @param term the term, as built
    * @return the term to send on a UTF-8 session
@@ -17543,6 +17628,8 @@ public class EmailBoxService {
       return new FromStringTerm(utf8WireText(fromTerm.getPattern()));
     } else if (term instanceof RecipientStringTerm recipientTerm) {
       return new RecipientStringTerm(recipientTerm.getRecipientType(), utf8WireText(recipientTerm.getPattern()));
+    } else if (term instanceof MessageIDTerm messageIdTerm) {
+      return new MessageIDTerm(utf8WireText(messageIdTerm.getPattern()));
     }
     return term;
   }

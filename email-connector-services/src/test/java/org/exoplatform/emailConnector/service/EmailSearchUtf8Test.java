@@ -18,10 +18,14 @@ package org.exoplatform.emailConnector.service;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -37,20 +41,24 @@ import java.util.Properties;
 
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.search.MessageIDTerm;
 import jakarta.mail.search.NotTerm;
+import jakarta.mail.search.SearchException;
 import jakarta.mail.search.SearchTerm;
 import jakarta.mail.search.SubjectTerm;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import org.eclipse.angus.mail.iap.Argument;
 import org.eclipse.angus.mail.iap.BadCommandException;
 import org.eclipse.angus.mail.iap.Protocol;
 import org.eclipse.angus.mail.iap.ProtocolException;
+import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.IMAPFolder.ProtocolCommand;
 import org.eclipse.angus.mail.imap.protocol.IMAPProtocol;
-import org.eclipse.angus.mail.imap.protocol.MessageSet;
+import org.eclipse.angus.mail.imap.protocol.IMAPResponse;
 import org.eclipse.angus.mail.imap.protocol.SearchSequence;
 
 import org.exoplatform.emailConnector.model.EmailSearchCriteria;
@@ -117,75 +125,94 @@ public class EmailSearchUtf8Test {
     for (String text : new String[] { "\"café\"", "\"Hélène\"", "\"Zoë\"", "\"réunion\"" }) {
       assertTrue(wire.contains(text), text + " in " + wire);
     }
+    String id = new String(imapSearch(EmailBoxService.utf8WireTerm(new MessageIDTerm("<réf@example.org>"))), StandardCharsets.UTF_8);
+    assertTrue(id.contains("\"<réf@example.org>\""), id);
     assertEquals("budget", EmailBoxService.utf8WireText("budget"));
     SubjectTerm ascii = new SubjectTerm("budget");
     assertEquals("budget", ((SubjectTerm) EmailBoxService.utf8WireTerm(ascii)).getPattern());
   }
 
   /**
-   * On a UTF-8 session the accented search runs at the protocol level with the
-   * re-encoded term, over the whole folder, and the plain folder search -- which would
+   * On a UTF-8 session the accented search runs at the protocol level as a {@code SEARCH}
+   * of the whole folder, its text as UTF-8 bytes, the found sequence numbers mapped to
+   * their messages with no UID round-trip, and the plain folder search -- which would
    * match on the client after a refusal -- is never called.
    *
    * @throws Exception when the search fails
    */
   @Test
   void anAccentedSearchOnAUtf8SessionRunsAtTheProtocolLevel() throws Exception {
-    IMAPProtocol protocol = mock(IMAPProtocol.class);
-    when(protocol.supportsUtf8()).thenReturn(true);
-    when(protocol.search(any(SearchTerm.class))).thenReturn(new int[] { 3, 7 });
+    IMAPProtocol protocol = utf8Protocol("SEARCH", "* SEARCH 3 7");
     IMAPFolder folder = folderOn(protocol);
     Message third = mock(Message.class);
     Message seventh = mock(Message.class);
     when(folder.getMessage(3)).thenReturn(third);
     when(folder.getMessage(7)).thenReturn(seventh);
-    SubjectTerm term = new SubjectTerm(ACCENTED);
 
-    Message[] found = EmailBoxService.searchFolder(folder, term, null);
+    Message[] found = EmailBoxService.searchFolder(folder, new SubjectTerm(ACCENTED), null);
 
     assertArrayEquals(new Message[] { third, seventh }, found);
-    ArgumentCaptor<SearchTerm> sent = ArgumentCaptor.forClass(SearchTerm.class);
-    verify(protocol).search(sent.capture());
-    assertEquals(EmailBoxService.utf8WireText(ACCENTED), ((SubjectTerm) sent.getValue()).getPattern());
+    String sent = sent(protocol, "SEARCH");
+    assertTrue(sent.contains("SUBJECT \"" + ACCENTED + "\""), sent);
+    assertFalse(sent.contains("UID"), sent);
+    verify(folder, never()).getMessagesByUID(any(long[].class));
     verify(folder, never()).search(any(SearchTerm.class));
   }
 
   /**
-   * Among given messages, the protocol-level search is restricted to their numbers.
+   * Among given messages, the protocol-level search is restricted to their UIDs, which
+   * name the same messages whatever another client expunged meanwhile, an expunged one
+   * left out.
    *
    * @throws Exception when the search fails
    */
   @Test
   void anAccentedSearchAmongMessagesIsRestrictedToThem() throws Exception {
-    IMAPProtocol protocol = mock(IMAPProtocol.class);
-    when(protocol.supportsUtf8()).thenReturn(true);
-    ArgumentCaptor<MessageSet[]> sets = ArgumentCaptor.forClass(MessageSet[].class);
-    when(protocol.search(sets.capture(), any(SearchTerm.class))).thenReturn(new int[] { 9 });
+    IMAPProtocol protocol = utf8Protocol("UID SEARCH", "* SEARCH 90");
     IMAPFolder folder = folderOn(protocol);
-    Message ninth = mock(Message.class);
-    when(folder.getMessage(9)).thenReturn(ninth);
+    Message ninth = withUid(folder, 90, false);
+    Message fourth = withUid(folder, 40, false);
+    Message gone = withUid(folder, 60, true);
+    when(folder.getMessagesByUID(aryEq(new long[] { 90 }))).thenReturn(new Message[] { ninth });
 
-    Message[] found = EmailBoxService.searchFolder(folder, new SubjectTerm(ACCENTED), new Message[] { numbered(9), numbered(4) });
+    Message[] found = EmailBoxService.searchFolder(folder, new SubjectTerm(ACCENTED), new Message[] { ninth, gone, fourth });
 
     assertArrayEquals(new Message[] { ninth }, found);
-    assertEquals("4,9", MessageSet.toString(sets.getValue()));
+    String sent = sent(protocol, "UID SEARCH");
+    assertTrue(sent.endsWith(" UID 40,90"), sent);
     verify(folder, never()).search(any(SearchTerm.class), any(Message[].class));
   }
 
   /**
-   * A refusal of the protocol-level search is an error, never a silent client-side match.
+   * A refusal of the protocol-level search is a {@link SearchException}, which the search
+   * answers as « criteria not supported », never a silent client-side match.
    *
    * @throws Exception when the mocks cannot be set up
    */
   @Test
-  void aRefusedAccentedSearchIsAnError() throws Exception {
-    IMAPProtocol protocol = mock(IMAPProtocol.class);
-    when(protocol.supportsUtf8()).thenReturn(true);
-    when(protocol.search(any(SearchTerm.class))).thenThrow(new BadCommandException("BAD Could not parse command"));
+  void aRefusedAccentedSearchIsASearchException() throws Exception {
+    IMAPProtocol protocol = utf8Protocol("SEARCH");
+    doThrow(new BadCommandException("BAD Could not parse command")).when(protocol).handleResult(any());
     IMAPFolder folder = folderOn(protocol);
 
-    assertThrows(MessagingException.class, () -> EmailBoxService.searchFolder(folder, new SubjectTerm(ACCENTED), null));
+    assertThrows(SearchException.class, () -> EmailBoxService.searchFolder(folder, new SubjectTerm(ACCENTED), null));
     verify(folder, never()).search(any(SearchTerm.class));
+  }
+
+  /**
+   * A connection lost during the search is not a refusal: it stays a plain error.
+   *
+   * @throws Exception when the mocks cannot be set up
+   */
+  @Test
+  void aSearchThatCannotBeRunIsNoRefusal() throws Exception {
+    IMAPProtocol protocol = utf8Protocol("SEARCH");
+    doThrow(new ProtocolException("connection reset")).when(protocol).handleResult(any());
+    IMAPFolder folder = folderOn(protocol);
+
+    MessagingException thrown = assertThrows(MessagingException.class,
+                                             () -> EmailBoxService.searchFolder(folder, new SubjectTerm(ACCENTED), null));
+    assertFalse(thrown instanceof SearchException);
   }
 
   /**
@@ -204,7 +231,7 @@ public class EmailSearchUtf8Test {
     when(folder.search(term)).thenReturn(matches);
 
     assertSame(matches, EmailBoxService.searchFolder(folder, term, null));
-    verify(protocol, never()).search(any(SearchTerm.class));
+    verify(protocol, never()).command(any(), any());
   }
 
   /**
@@ -257,14 +284,57 @@ public class EmailSearchUtf8Test {
   }
 
   /**
-   * A mocked message with a message number.
+   * A mocked protocol that reports UTF-8 as enabled and answers a search command with
+   * the given untagged responses, then an {@code OK}.
    *
-   * @param number its number
-   * @return the message
+   * @param command the search command it answers, {@code SEARCH} or {@code UID SEARCH}
+   * @param untagged the untagged responses
+   * @return the protocol
+   * @throws Exception when a response cannot be parsed
    */
-  private static Message numbered(int number) {
+  private static IMAPProtocol utf8Protocol(String command, String... untagged) throws Exception {
+    IMAPProtocol protocol = mock(IMAPProtocol.class);
+    when(protocol.supportsUtf8()).thenReturn(true);
+    Response[] responses = new Response[untagged.length + 1];
+    for (int i = 0; i < untagged.length; i++) {
+      responses[i] = new IMAPResponse(untagged[i]);
+    }
+    responses[untagged.length] = new Response("A1 OK SEARCH completed");
+    when(protocol.command(eq(command), any(Argument.class))).thenReturn(responses);
+    return protocol;
+  }
+
+  /**
+   * The arguments of the search command a protocol was given, as they reach the server.
+   *
+   * @param protocol the mocked protocol
+   * @param command the search command, {@code SEARCH} or {@code UID SEARCH}
+   * @return the arguments, read as UTF-8
+   * @throws Exception when they cannot be written
+   */
+  private static String sent(IMAPProtocol protocol, String command) throws Exception {
+    ArgumentCaptor<Argument> args = ArgumentCaptor.forClass(Argument.class);
+    verify(protocol).command(eq(command), args.capture());
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    Utf8Protocol out = new Utf8Protocol(new PrintStream(wire, true, StandardCharsets.US_ASCII));
+    args.getValue().write(out);
+    out.flush();
+    return wire.toString(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * A mocked message whose UID the folder knows.
+   *
+   * @param folder the mocked folder
+   * @param uid its UID
+   * @param expunged whether it was expunged
+   * @return the message
+   * @throws MessagingException never, on a mock
+   */
+  private static Message withUid(IMAPFolder folder, long uid, boolean expunged) throws MessagingException {
     Message message = mock(Message.class);
-    when(message.getMessageNumber()).thenReturn(number);
+    when(message.isExpunged()).thenReturn(expunged);
+    when(folder.getUID(message)).thenReturn(uid);
     return message;
   }
 
