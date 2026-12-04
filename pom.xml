@@ -45,7 +45,7 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
-      <!-- Import versions from MCP Server project (used by the email MCP tools exposed to the AI agent) -->
+      <!-- Import versions from the Documents project (its API is read to attach a user's document to a draft) -->
       <dependency>
         <groupId>org.exoplatform.documents</groupId>
         <artifactId>documents-parent</artifactId>

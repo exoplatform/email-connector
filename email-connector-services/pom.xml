@@ -72,11 +72,19 @@
       <artifactId>mcp-server-tools</artifactId>
       <scope>provided</scope>
     </dependency>
-    <!-- Documents API (a user's documents attached to a draft an assistant prepares) -->
+    <!-- Documents API (a user's documents attached to a draft an assistant prepares).
+         Its own dependencies are excluded: the Documents add-on brings them when it is
+         there, and only its service interface and models are compiled against. -->
     <dependency>
       <groupId>org.exoplatform.documents</groupId>
       <artifactId>documents-api</artifactId>
       <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <!-- The JCR API the Documents service interface names in its signatures, for the
          tests that mock it: the platform provides it at runtime. -->
