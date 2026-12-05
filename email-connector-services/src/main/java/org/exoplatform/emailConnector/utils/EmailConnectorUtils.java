@@ -50,6 +50,7 @@ import javax.mail.BodyPart;
 import javax.mail.Message;
 import javax.mail.MessagingException;
 import javax.mail.Part;
+import javax.mail.internet.AddressException;
 import javax.mail.internet.ContentType;
 import javax.mail.internet.InternetAddress;
 import javax.mail.internet.MimeMultipart;
@@ -92,6 +93,12 @@ public class EmailConnectorUtils {
    * host would then share.
    */
   public static final String   SYNC_NODE_NAME_PROPERTY = "exo.cluster.node.name";
+
+  /**
+   * The header a message says who wrote it in, to prefetch with the messages whose
+   * author is read ({@link #fromAddresses(Message)}).
+   */
+  public static final String   HEADER_FROM = "From";
 
   /**
    * The JVM property setting how many minutes a mailbox sync claim stands before
@@ -285,7 +292,7 @@ public class EmailConnectorUtils {
         content = getHtmlFromMimeMultipart(messageUid, (MimeMultipart) message.getContent(), null, fetchedParts);
       }
     } catch (Exception e) {
-      LOG.warn("Error extracting content from message: From={}, Subject={}", message.getFrom()[0], message.getSubject(), e);
+      LOG.warn("Error extracting content from message: Subject={}", message.getSubject(), e);
     }
     String bodyText = content.getBody() != null ? content.getBody().trim() : "";
     content.setBody(bodyText);
@@ -652,6 +659,46 @@ public class EmailConnectorUtils {
       return new EmailSender(senderName, internetAddress.getAddress(), avatarUrl, profileUrl);
     }
     return null;
+  }
+
+  /**
+   * The addresses a received message says it is from: those of its {@code From}
+   * header, and no other, the one reader of that header for the sender the sync stores,
+   * the search results show and the organiser and proposer verdicts read.
+   * {@code Message#getFrom()} is not that: on a message with no usable {@code From}
+   * javax.mail answers the {@code Sender} header (the IMAP envelope's sender on IMAP),
+   * so a message nobody signed would name whoever its {@code Sender} says, and take
+   * that person's name, trusted-sender exemption or proposer. DMARC authenticates the
+   * {@code From} domain only.
+   * <p>
+   * The header is parsed strictly. A message with no {@code From}, a blank one or one
+   * that cannot be parsed ({@code <>}, an unbalanced quote or bracket, a missing local
+   * name) has no author: the result is empty, never an exception for the sender's own
+   * content. The forms in use parse: a quoted name, an RFC 2047 encoded name, an
+   * {@code a@b (Name)} comment name and a list of addresses. An unquoted comma in a
+   * display name ({@code Doe, John <j@x.com>}) is read as two addresses, {@code Doe}
+   * then {@code j@x.com}.
+   * <p>
+   * On IMAP the header is read from the headers the batched fetch brought
+   * ({@link #HEADER_FROM} is in the fetch profile of every read that calls this), so it
+   * costs no round-trip.
+   *
+   * @param message the message, as the server reads it
+   * @return the {@code From} addresses, empty when the message has none
+   * @throws MessagingException when the message's headers cannot be read
+   */
+  public static Address[] fromAddresses(Message message) throws MessagingException {
+    String[] headers = message.getHeader(HEADER_FROM);
+    if (headers == null || headers.length == 0) {
+      return new Address[0];
+    }
+    try {
+      Address[] from = InternetAddress.parseHeader(String.join(",", headers), true);
+      return from == null ? new Address[0] : from;
+    } catch (AddressException e) {
+      LOG.debug("The From of a message could not be parsed: it names no author", e);
+      return new Address[0];
+    }
   }
 
   public static String getEmailsLink(String username) {

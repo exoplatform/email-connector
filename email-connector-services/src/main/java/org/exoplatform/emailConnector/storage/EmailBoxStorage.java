@@ -236,6 +236,9 @@ public class EmailBoxStorage {
       // mirrors the server's $MDNSent onto the pending requests only.
       email.setReadReceiptRequested(Boolean.TRUE.equals(row[9]));
       email.setReadReceiptState((ReadReceiptState) row[10]);
+      // And who the row says wrote it, so the reconcile can tell a row whose server copy
+      // names no author from one that is blank already, with no statement for the latter.
+      email.setSender(toLightSender((String) row[11]));
       email.setUserId(userId);
       email.setFolder(folder);
       return email;
@@ -1421,6 +1424,19 @@ public class EmailBoxStorage {
     emailBoxDao.updateThreadIndexRoot(userId, mailRemoteId, folder, threadIndexRoot);
   }
 
+  /**
+   * Blanks the sender of one cached message whose server copy names no author, once: a
+   * row already blank is not written.
+   *
+   * @param userId the mailbox owner
+   * @param mailRemoteId the message's IMAP UID within its folder
+   * @param folder the folder discriminator
+   * @return true when the row's sender was set and is now blank
+   */
+  public boolean blankSender(String userId, Long mailRemoteId, String folder) {
+    return emailBoxDao.blankSender(userId, mailRemoteId, folder) > 0;
+  }
+
   public Email getEmailByMailRemoteIdAndUserId(long mailRemoteId,
                                                String userId,
                                                String userEmail,
@@ -1780,7 +1796,9 @@ public class EmailBoxStorage {
                                                          emailBoxEntity.getUserId(),
                                                          false));
     }
-    String[] emailSenderParts = emailBoxEntity.getSender().split(",");
+    // A row of a message with no From stores a blank sender, which a split on the comma
+    // alone cannot read back.
+    String[] emailSenderParts = splitStoredPerson(emailBoxEntity.getSender());
     email.setSender(EmailConnectorUtils.getEmailSender(new InternetAddress(emailSenderParts[1], emailSenderParts[0]), false));
     return email;
   }
