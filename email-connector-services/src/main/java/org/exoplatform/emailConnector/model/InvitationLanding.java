@@ -45,7 +45,11 @@ import org.apache.commons.lang3.StringUtils;
  * @param fromOrganizer whether the mail is from the event's organiser: its {@code From}
  *          is the ORGANIZER's address alone ({@code Sender} and SENT-BY aside). The
  *          implementer changes or removes a copy the user holds only when it is true,
- *          whatever its {@code held} answered; a first copy is created either way
+ *          whatever its {@code held} answered. A mail naming an organiser and not from
+ *          them is handed over only once the calendar, asked just before, says it holds
+ *          the event, to carry the user's answer; the implementer changes or removes
+ *          nothing on its strength. A mail naming none, a published event, is handed
+ *          over whoever sent it
  */
 public record InvitationLanding(String username,
                                 String attendeeAddress,
@@ -79,8 +83,9 @@ public record InvitationLanding(String username,
   }
 
   /**
-   * A landing of a mail not known to be from the event's organiser: it may create a
-   * copy, never change or remove one the user holds.
+   * A landing of a mail not known to be from the event's organiser: it may carry only an
+   * event naming none, or the user's answer for an event the calendar, asked just
+   * before, said it holds; the implementer changes or removes nothing on its strength.
    *
    * @param username the user
    * @param attendeeAddress their mailbox address

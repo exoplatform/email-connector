@@ -137,19 +137,21 @@ import io.meeds.social.util.JsonUtils;
  * seconds at most, the message's body never does, and an add-on that cannot say in time
  * leaves the card as it was.
  * <p>
- * <b>Only the organiser changes the user's calendar from a mail.</b> Every attendee of a
- * meeting knows its UID and its organiser's address, so a mail's ORGANIZER line proves
- * nothing. A mail that would change an event the calendar holds -- a cancellation, or a
- * revision whose SEQUENCE is higher than the held copy's -- is offered and landed only
- * when its {@code From} -- one address, as the mail server reads the message -- is the
- * ORGANIZER's address, compared on the bare address, ASCII case aside. Neither the
+ * <b>Only the organiser puts an event in the user's calendar, or changes it, from a
+ * mail.</b> Every attendee of a meeting knows its UID and its organiser's address, so a
+ * mail's ORGANIZER line proves nothing. A mail that would add an event naming an
+ * organiser, or change an event the calendar holds -- a cancellation, or a revision whose
+ * SEQUENCE is higher than the held copy's -- is offered and landed only when its
+ * {@code From} -- one address, as the mail server reads the message -- is the
+ * ORGANIZER's address, compared on the bare address, ASCII case aside. A first copy is
+ * no exception, whether the calendar holds nothing for the event or could not say in
+ * time. Neither the
  * {@code Sender} nor the ORGANIZER's SENT-BY counts: SENT-BY is read from the same object
  * the check verifies, and the {@code Sender} is not what DMARC authenticates. Otherwise the card says it is not from its
- * organiser ({@link #UNVERIFIED}), offers no update and no removal, and the landing is
- * refused; it is still shown, and an invitation is still answered -- the answer goes to
- * the ORGANIZER's address. A first invitation is added whoever sent it, but only once
- * the calendar has said it does not hold the event: when it could not say in time, a
- * mail not from its organiser is treated as a change. The verdict travels with the
+ * organiser ({@link #UNVERIFIED}), offers no addition, no update and no removal, and the
+ * landing is refused; it is still shown, and an invitation is still answered -- the
+ * answer goes to the ORGANIZER's address. A published event naming no organiser has none
+ * to compare with: it is added whoever sent it. The verdict travels with the
  * landing ({@link InvitationLanding#fromOrganizer()}), and the add-on refuses to change
  * a copy it holds without it. A {@code From} is only as good as the organiser domain's
  * DMARC policy and the receiving server's enforcement of it: this closes a forgery by
@@ -212,9 +214,9 @@ public class CalendarInvitationService {
   public static final String  NOT_LANDABLE            = "emailConnector.invitation.notLandable";
 
   /**
-   * The mail would change an event in the user's calendar and is not from its organiser:
-   * its {@code From} is not the ORGANIZER's address alone ({@code Sender} and SENT-BY
-   * aside). Nothing is landed from it. A {@code From} is only as good as the organiser
+   * The mail would add an event naming an organiser to the user's calendar, or change an
+   * event in it, and is not from that organiser: its {@code From} is not the
+   * ORGANIZER's address alone ({@code Sender} and SENT-BY aside). Nothing is landed from it. A {@code From} is only as good as the organiser
    * domain's DMARC policy and the receiving server's enforcement of it.
    */
   public static final String  UNVERIFIED              = "emailConnector.invitation.unverified";
@@ -361,12 +363,15 @@ public class CalendarInvitationService {
     // again with it, as a later read would -- nothing to add after a decline,
     // the offer back after an acceptance that follows one.
     invitation.setLandable(delegation == null && addable(invitation) && (!invitation.isHeld() || invitation.isNewerRevision())
-        && !invitation.isOrganizerUnverified() && invitationLandingService.holdsCalendarFor(username));
+        && !invitation.isOrganizerUnverified() && !namesAnotherSender(parsed)
+        && invitationLandingService.holdsCalendarFor(username));
     if (delegation == null) {
       if (invitation.isOrganizerUnverified()) {
         // The answer left to the organiser; a change not from them is not landed.
         invitation.setLanding(CalendarLanding.REFUSED);
       } else {
+        // A mail not from its organiser is refused by land unless the calendar holds
+        // the event still, whether or not the reader could ask when it read the mail.
         land(username, parsed, answer);
       }
     }
@@ -391,8 +396,8 @@ public class CalendarInvitationService {
    * @throws IllegalAccessException when the user's connector is not usable, or
    *           {@link #NOT_LANDABLE} for a shared mailbox's message
    * @throws IllegalArgumentException {@link #NOT_LANDABLE} when no add-on holds a
-   *           calendar for the user, {@link #CANCELLED}, {@link #UNVERIFIED} for a change
-   *           not from its organiser, {@link #TOO_LARGE}, {@link #UNREADABLE} or
+   *           calendar for the user, {@link #CANCELLED}, {@link #UNVERIFIED} when the
+   *           mail would add an event naming an organiser it is not from, or change it, {@link #TOO_LARGE}, {@link #UNREADABLE} or
    *           {@link #UNSUPPORTED}
    * @throws IllegalStateException when the mailbox cannot be read
    */
@@ -470,6 +475,16 @@ public class CalendarInvitationService {
    */
   private void land(String username, ParsedInvitation parsed, InvitationAnswer answer) {
     CalendarInvitation invitation = parsed.invitation();
+    if (namesAnotherSender(parsed) && !stillHeld(username, parsed)) {
+      // A mail naming an organiser and not from them is handed over only once the
+      // calendar, asked just before, says it holds the event, to carry the user's
+      // answer. Said only to a user whose calendar an add-on holds: for any other
+      // nothing landed before, and nothing is refused now.
+      if (invitationLandingService.holdsCalendarFor(username)) {
+        invitation.setLanding(CalendarLanding.REFUSED);
+      }
+      return;
+    }
     invitationLandingService.land(new InvitationLanding(username,
                                                         invitation.getAttendeeAddress(),
                                                         invitation.getMethod(),
@@ -480,6 +495,46 @@ public class CalendarInvitationService {
                                                         parsed.icalendar(),
                                                         parsed.fromOrganizer()),
                                   invitation);
+  }
+
+  /**
+   * Whether the mail names an organiser and is not from them: the case that is handed
+   * over only once the calendar says it holds the event.
+   *
+   * @param parsed the invitation
+   * @return true when it names an organiser and its {@code From} is not that organiser
+   */
+  private static boolean namesAnotherSender(ParsedInvitation parsed) {
+    return !parsed.fromOrganizer() && organizerAddressOf(parsed.invitation()) != null;
+  }
+
+  /**
+   * Whether the user's calendar holds the event the invitation is about, asked again
+   * just before a landing: the reader may not have been able to ask when it read the
+   * mail, and a copy it found may be gone since.
+   *
+   * @param username the user
+   * @param parsed the invitation, which the reader told whether the calendar held it
+   * @return true when the reader found the copy and the calendar still holds it
+   */
+  private boolean stillHeld(String username, ParsedInvitation parsed) {
+    return parsed.invitation().isHeld() && invitationLandingService.lookUpHeld(probeOf(username, parsed)).held() != null;
+  }
+
+  /**
+   * What the calendar is asked about an invitation.
+   *
+   * @param username the user
+   * @param parsed the invitation
+   * @return the probe
+   */
+  private static InvitationProbe probeOf(String username, ParsedInvitation parsed) {
+    CalendarInvitation invitation = parsed.invitation();
+    return new InvitationProbe(username,
+                               invitation.getAttendeeAddress(),
+                               invitation.getUid(),
+                               parsed.recurrenceId(),
+                               organizerAddressOf(invitation));
   }
 
   /**
@@ -619,17 +674,13 @@ public class CalendarInvitationService {
     if (delegation == null && StringUtils.isNotBlank(invitation.getUid()) && invitationLandingService.holdsCalendarFor(username)) {
       boolean fromOrganizer = parsed.fromOrganizer();
       if (askHeld && addableMethod(invitation) && !invitation.isCancelled() && !invitation.isOccurrence()) {
-        HeldLookup lookup = invitationLandingService.lookUpHeld(new InvitationProbe(username,
-                                                                                    invitation.getAttendeeAddress(),
-                                                                                    invitation.getUid(),
-                                                                                    parsed.recurrenceId(),
-                                                                                    organizerAddressOf(invitation)));
+        HeldLookup lookup = invitationLandingService.lookUpHeld(probeOf(username, parsed));
         applyHeld(invitation, lookup.held(), fromOrganizer);
-        if (!lookup.answered() && !fromOrganizer && organizerAddressOf(invitation) != null) {
-          // Whether the calendar holds it is unknown, so whether adding it changes a
-          // copy is too: only its organiser's mail is landed. Decided on the message,
-          // never on an answer: a decline given from here is followed by an acceptance
-          // the same landing would carry.
+        if (lookup.held() == null && !fromOrganizer && organizerAddressOf(invitation) != null) {
+          // Nothing held, or nothing said in time: a mail naming an organiser and not
+          // from them is not landed as a first copy. Decided on the message, never on an
+          // answer: a decline given from here is followed by an acceptance the same
+          // landing would carry.
           invitation.setOrganizerUnverified(true);
         }
       }

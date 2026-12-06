@@ -186,11 +186,13 @@ public class CalendarInvitation {
   private boolean                        newerRevision;
 
   /**
-   * Whether the mail would change an event in the user's calendar -- a cancellation, a
-   * higher SEQUENCE than the held copy's, or an invitation the calendar could not say in
-   * time whether it holds -- and is not from its organiser: its {@code From} is not the
-   * ORGANIZER's address alone ({@code Sender} and SENT-BY aside). Such a mail is shown, and answered as any invitation is; it is never
-   * offered for adding, updating or removing, and a landing of it is refused.
+   * Whether the mail would put an event naming an organiser in the user's calendar, or
+   * change one -- a cancellation, a higher SEQUENCE than the held copy's, or an
+   * invitation the calendar holds no copy of, or could not say in time whether it does --
+   * and is not from its organiser: its {@code From} is not the ORGANIZER's address alone
+   * ({@code Sender} and SENT-BY aside). Such a mail is shown, and answered as any
+   * invitation is; it is never offered for adding, updating or removing, and a landing of
+   * it is refused.
    */
   private boolean                        organizerUnverified;
 }

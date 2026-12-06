@@ -108,9 +108,11 @@ public interface InvitationCalendarPlugin {
    * mail only when it is the mail's organiser's ({@link InvitationProbe#organizer()}),
    * never one the user organises themselves.
    * <p>
-   * A null here never licenses a change: the reader lands a mail not from its organiser
-   * once this answered null, so {@link #land} still refuses to change or remove a copy it
-   * holds unless {@link InvitationLanding#fromOrganizer()} is true.
+   * A null here never licenses a change: {@link #land} still refuses to change or remove a
+   * copy it holds unless {@link InvitationLanding#fromOrganizer()} is true. Nor does it
+   * license an addition: a mail naming an organiser and not from them is handed over
+   * only once the calendar, asked just before, says it holds the event, to carry the
+   * user's answer; {@link #land} changes or removes nothing on its strength.
    * <p>
    * The default answers null, so an implementer written before this method keeps the
    * reader's card as it was.
