@@ -164,12 +164,20 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 import { OPEN_FILTERS_DRAWER_EVENT, ruleFromMail } from '../../../email-connector-user-setting/js/EmailConnectorFilters.js';
 import { canCreateFilterFrom } from '../../js/EmailConnectorMailFilters.js';
 import { OPEN_SOURCE_DRAWER_EVENT, downloadRawEmail, hasRawSource, printEmails, printLabels, rawEmailErrorKey } from '../../js/EmailConnectorRawEmail.js';
+import { answeredEmail } from '../../js/EmailReplyQuote.js';
 
 export default {
   props: {
     email: {
       type: Object,
       default: () => null,
+    },
+    // The content the reader shows for this message: as it was read, or as read again
+    // once the user loaded its remote images. A reply all or a forward quotes it, so the
+    // images the user did not load stay held back (EXO-93684).
+    shownContent: {
+      type: Object,
+      default: null,
     },
     // Whether this message is one of several in the conversation on screen. See the
     // comment on the extension seam above for why the seam is scoped to that case.
@@ -234,10 +242,10 @@ export default {
       this.$root.$emit(OPEN_FILTERS_DRAWER_EVENT, { prefill: ruleFromMail(this.email) });
     },
     openForwardEmailDrawer() {
-      this.$root.$emit('open-new-email-drawer', this.email, true);
+      this.$root.$emit('open-new-email-drawer', answeredEmail(this.email, this.shownContent), true);
     },
     openReplyAllEmailDrawer() {
-      this.$root.$emit('open-new-email-drawer', this.email, false, true);
+      this.$root.$emit('open-new-email-drawer', answeredEmail(this.email, this.shownContent), false, true);
     }
   }
 };

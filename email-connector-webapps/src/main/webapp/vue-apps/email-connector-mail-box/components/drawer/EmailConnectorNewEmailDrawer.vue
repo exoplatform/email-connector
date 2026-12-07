@@ -132,6 +132,17 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :placeholder="$t('emailConnector.mailBox.newEmail.drawer.subject.placeholder')" />
       </v-list-item>
       <v-divider />
+      <!-- The quoted message's images, held back as the reader holds them back, with the
+           reader's own notice and its button (EXO-93684). No "always show" here: that
+           trusts a sender, which is the reader's to offer. -->
+      <div
+        v-if="quoteBannerContent"
+        class="mx-4 mt-3 quote-remote-content-banner">
+        <email-connector-security-banner
+          :content="quoteBannerContent"
+          :loading="quoteBannerLoading"
+          @show-remote-content="loadQuoteRemoteContent" />
+      </div>
       <div ref="editorWrapper" class="mx-4 mt-3 position-relative">
         <div
           v-if="draggingImage || storingImages"
@@ -363,7 +374,15 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { personName } from '../../js/EmailRecipientDisplay.js';
-import { escapeHtml, forwardedOriginalBody, replyQuoteBody } from '../../js/EmailReplyQuote.js';
+import {
+  escapeHtml,
+  forwardedOriginalBody,
+  markQuotedOriginal,
+  QUOTED_ORIGINAL_CLASS,
+  quotedOriginalBody,
+  quotedOriginalOf,
+  replyQuoteBody,
+} from '../../js/EmailReplyQuote.js';
 import { keepEmptyLines } from '../../js/EmailComposedBody.js';
 
 const DEFAULT_EDITOR_MAX_HEIGHT = 300;
@@ -509,6 +528,19 @@ export default {
       moreOptionsMenu: false,
       title: '',
       editorMaxHeight: 0,
+      // The message a reply or a forward quotes when the reader held its remote images
+      // back and the user did not load them (EXO-93684): {mailRemoteId, folder, forward},
+      // what the composer reads it again by if the user asks for its images. Null when
+      // nothing is held back, or the composer is not on a reply or a forward.
+      quoteSource: null,
+      // What the quoted original held, as the editor serialises it, when the editor took the
+      // quote over: it tells a quote the user left alone from one they edited. Taken from the
+      // editor on both sides, since the value the editor emits is not serialised the same way.
+      quoteBaseline: null,
+      // Whether the editor's baseline above is taken: the notice's button waits for it, since
+      // a click before it could not tell an edited quote from an untouched one.
+      quoteBaselineReady: false,
+      quoteLoading: false,
       // The draft this composer session is writing, as ONE record rather than a
       // scattering of fields. Every save reads the draft's identity from here and
       // writes back to this same object, and opening the composer on something else
@@ -592,6 +624,25 @@ export default {
     },
   },
   computed: {
+    /**
+     * What the reader's notice needs to offer the quote's images: that they are held
+     * back. Nothing while no image is.
+     *
+     * @returns {object} the content the notice reads, or null
+     */
+    quoteBannerContent() {
+      return this.quoteSource ? { remoteContentBlocked: true } : null;
+    },
+    /**
+     * Whether the notice's buttons wait: while the quoted message is being read, and
+     * until the editor has taken the quote over and its baseline is taken (see
+     * {@link onEditorReady}).
+     *
+     * @returns {boolean} true while the buttons are disabled
+     */
+    quoteBannerLoading() {
+      return this.quoteLoading || !this.quoteBaselineReady;
+    },
     /**
      * The shapes the user may write in the owner's name in, for the mail's own shared
      * mailbox only (EXO-90583) -- never another share's. A scheduled mail being edited
@@ -828,7 +879,8 @@ export default {
         this.email.subject = prefill.subject;
       }
       if (email) {
-        this.seedAnsweredBody(await this.withRemoteContent(email), forward, signature);
+        this.seedAnsweredBody(email, forward, signature);
+        this.holdQuoteRemoteContent(email, forward);
       } else {
         this.seedNewMailBody(prefill, signature);
       }
@@ -845,22 +897,109 @@ export default {
       });
     },
     /**
-     * The message being answered with the images it fetches from the internet, when the
-     * reader held them back (EXO-90841): answering or forwarding quotes the message as
-     * its sender wrote it, so the recipient does not get a copy stripped of its images.
-     * Read again without counting as an opening; on failure the message is quoted as
-     * the reader showed it.
+     * Remembers that the quote holds the message's remote images back, so the user can
+     * ask for them (EXO-93684). The quote is the message as the reader showed it: the
+     * images the user did not load there are not fetched here, and the mail goes out
+     * without them unless the user loads them with the notice above the editor.
      *
-     * @param {object} email - the message being replied to or forwarded
-     * @returns {Promise<object>} the message, its body with remote content when it had any held back
+     * @param {object} email - the message being replied to or forwarded, as the reader showed it
+     * @param {boolean} forward - whether this is a forward
+     * @returns {void}
      */
-    withRemoteContent(email) {
-      if (!email?.content?.remoteContentBlocked || !email.mailRemoteId) {
-        return Promise.resolve(email);
+    holdQuoteRemoteContent(email, forward) {
+      const held = !!email.content?.remoteContentBlocked && !!email.mailRemoteId;
+      this.quoteSource = held ? { mailRemoteId: email.mailRemoteId, folder: email.folder, forward: !!forward } : null;
+    },
+    /**
+     * The quoted message's region of the editor, when the user left it as it was.
+     *
+     * @returns {Element|null} the region, null when the user changed or removed it
+     */
+    untouchedQuoteHolder() {
+      const editor = this.$refs.emailContent?.editor;
+      const holder = editor?.editable?.()?.$?.querySelector?.(`.${QUOTED_ORIGINAL_CLASS}`);
+      return holder && quotedOriginalOf(editor.getData()) === this.quoteBaseline ? holder : null;
+    },
+    /**
+     * Says that the user edited the quote, so the images cannot be added to it without
+     * losing what they wrote, and takes the notice down: it has nothing left to offer.
+     *
+     * @returns {void}
+     */
+    giveUpEditedQuote() {
+      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.remoteContent.quoteEdited'), 'warning');
+      this.quoteSource = null;
+      this.quoteBaseline = null;
+    },
+    /**
+     * Reads the quoted message again with its remote images, the user having asked for
+     * them, and puts them in the quote. A quote the user edited is not read at all. A
+     * failure says so and leaves the quote as it is.
+     *
+     * @returns {Promise<void>} resolved once shown or given up
+     */
+    loadQuoteRemoteContent() {
+      const source = this.quoteSource;
+      // No editor yet: the quote is the one seeded and there is nothing to compare it with.
+      if (!source || this.quoteLoading || !this.$refs.emailContent?.editor) {
+        return Promise.resolve();
       }
-      return this.$emailConnectorMailBoxService.getEmailByRemoteId(email.mailRemoteId, email.folder, { broadcast: false, remoteContent: true })
-        .then(read => (read?.content ? { ...email, content: { ...email.content, body: read.content.body } } : email))
-        .catch(() => email);
+      if (!this.untouchedQuoteHolder()) {
+        this.giveUpEditedQuote();
+        return Promise.resolve();
+      }
+      this.quoteLoading = true;
+      return this.$emailConnectorMailBoxService.getEmailByRemoteId(source.mailRemoteId, source.folder, { broadcast: false, remoteContent: true })
+        .then(read => this.showQuoteRemoteContent(read?.content, source))
+        .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.remoteContent.loadError'), 'error'))
+        .finally(() => this.quoteLoading = false);
+    },
+    /**
+     * Replaces the quoted message in the editor by the one read with its remote images.
+     * Only a quote the user left as it was is replaced: one they edited while the message
+     * was being read would lose what they wrote in it, so it says so and stays. A message
+     * that came back without a body is a failed read.
+     *
+     * @param {object} content - the quoted message's content, read with its remote images
+     * @param {object} source - the quote this answers, as {@link holdQuoteRemoteContent} recorded it
+     * @returns {void}
+     */
+    showQuoteRemoteContent(content, source) {
+      if (source !== this.quoteSource) {
+        // The composer is on another message by now.
+        return;
+      }
+      if (this.loading || this.scheduling) {
+        // The mail is going out. A write now makes the editor report a change, which arms the
+        // draft autosave after the send cancelled it: a draft of a mail already sent would be
+        // saved. The mail leaves as the user last saw it, and the notice stays for a send that fails.
+        return;
+      }
+      const original = source.forward
+        ? forwardedOriginalBody(content?.body, content?.html)
+        : quotedOriginalBody(content?.body, content?.html);
+      if (!original) {
+        throw new Error('The message came back without a body');
+      }
+      const holder = this.untouchedQuoteHolder();
+      if (!holder) {
+        this.giveUpEditedQuote();
+        return;
+      }
+      const editor = this.$refs.emailContent.editor;
+      if (typeof window.DOMPurify?.sanitize !== 'function' || typeof editor.dataProcessor?.toHtml !== 'function') {
+        throw new Error('The platform purifier or the editor data processor is not loaded');
+      }
+      // The loaded message has had the server's cleaning only. It is purified with the platform's
+      // DOMPurify, the purifier RichEditor applies to the body it is given, converted by the data
+      // processor as the editor converts what setData receives, and written into the quote's region
+      // alone: what the user typed around it is not rewritten.
+      holder.innerHTML = editor.dataProcessor.toHtml(window.DOMPurify.sanitize(original), { context: 'div', fixForBody: false });
+      // setData starts the widgets of what it writes; this write does it itself.
+      editor.widgets?.checkWidgets?.();
+      editor.fire('change');
+      this.quoteSource = null;
+      this.quoteBaseline = null;
     },
     /**
      * The body a new mail opens with: an empty line for the words, then the signature
@@ -900,7 +1039,7 @@ export default {
         // the answer, never in what is being answered. The signature sits between
         // the caret and the quote — above the fold boundary, where the recipient's
         // reader actually shows it.
-        const quote = replyQuoteBody(this.replyAttribution(email), email.content?.body);
+        const quote = replyQuoteBody(this.replyAttribution(email), email.content?.body, email.content?.html);
         this.email.content.body = signature ? `<br><br>${signature}${quote}` : quote;
       }
       this.email.subject = `${forward
@@ -1747,14 +1886,14 @@ export default {
         '<br><br>',
         this.$t('emailConnector.mailBox.forwardEmail.drawer.forwardedMessage'),
         '<br>',
-        `${this.$t('emailConnector.mailBox.forwardEmail.drawer.from')} ${email.sender.name?.trim()} &lt;${email.sender.address?.trim()}&gt;`,
+        `${this.$t('emailConnector.mailBox.forwardEmail.drawer.from')} ${escapeHtml(email.sender.name?.trim())} &lt;${escapeHtml(email.sender.address?.trim())}&gt;`,
         '<br>',
         `${this.$t('emailConnector.mailBox.forwardEmail.drawer.date')} ${this.$emailConnectorMailBoxService.formatDateString(email.receivedDate, '', this.$t('emailConnector.mailBox.forwardEmail.drawer.date.at'), true)}`
       ];
       // One append per section: the break and the line it precedes are a single
       // thing, not two statements that happen to have to stay adjacent.
       if (email.subject) {
-        bodyParts.push('<br>', `${this.$t('emailConnector.mailBox.forwardEmail.drawer.subject')} ${email.subject}`);
+        bodyParts.push('<br>', `${this.$t('emailConnector.mailBox.forwardEmail.drawer.subject')} ${escapeHtml(email.subject)}`);
       }
       if (email.to?.length) {
         bodyParts.push('<br>', `${this.$t('emailConnector.mailBox.newEmail.drawer.to.label')} ${this.quotedRecipients(email.to)}`);
@@ -1764,7 +1903,7 @@ export default {
       }
       // The message itself, made ready for the HTML editor: a plain-text original
       // keeps its line breaks (forwardedOriginalBody), as a reply's quote already does.
-      bodyParts.push('<br><br><br>', forwardedOriginalBody(email.content?.body, email.content?.html));
+      bodyParts.push('<br><br><br>', markQuotedOriginal(forwardedOriginalBody(email.content?.body, email.content?.html)));
       return bodyParts.join('\n');
     },
     /**
@@ -1774,7 +1913,7 @@ export default {
      * @returns {string} the comma-separated markup
      */
     quotedRecipients(recipients) {
-      return recipients.map(item => `${item.name?.trim()} <span>&lt;<a href="mailto:${item.address?.trim()}">${item.address?.trim()}</a>&gt;</span>`).join(', ');
+      return recipients.map(item => `${escapeHtml(item.name?.trim())} <span>&lt;<a href="mailto:${escapeHtml(item.address?.trim())}">${escapeHtml(item.address?.trim())}</a>&gt;</span>`).join(', ');
     },
     measureEditorMaxHeight(previousHeight = null, attempt = 0) {
       // exo-drawer's opening transition isn't finished right after $nextTick, so we
@@ -1885,6 +2024,8 @@ export default {
       this.email.attachments = [];
       this.attachments = [];
       this.editorMaxHeight = 0;
+      this.quoteSource = null;
+      this.quoteBaseline = null;
       this.scheduleMenu = false;
       this.scheduleMode = false;
       this.scheduledEdit = null;
@@ -2098,6 +2239,10 @@ export default {
         this.editorEchoing = false;
         if (this.newEmailDrawer && session === this.draftSession) {
           this.savedSignature = this.composeSignature();
+          const editor = this.$refs.emailContent?.editor;
+          const taken = !!this.quoteSource && !!editor;
+          this.quoteBaseline = taken ? quotedOriginalOf(editor.getData()) : null;
+          this.quoteBaselineReady = taken;
         }
       });
     },
@@ -2441,6 +2586,9 @@ export default {
       this.cancelDraftTimers();
       this.draftSession = newDraftSession();
       this.savedSignature = null;
+      this.quoteSource = null;
+      this.quoteBaseline = null;
+      this.quoteBaselineReady = false;
       this.localOnlyNotified = false;
       this.serverCopyGoneNotified = false;
     },
@@ -3130,20 +3278,6 @@ export default {
         0: escapeHtml(date),
         1: sender,
       });
-    },
-    /**
-     * One addressed person in the quoted header a forward carries: their name in
-     * front of their address, or the address alone when they have no name — which
-     * this line used to print as the word undefined.
-     *
-     * @param {object} recipient - an addressed person of the forwarded message
-     * @returns {string} the markup for that person
-     */
-    quotedRecipient(recipient) {
-      const address = recipient.address?.trim();
-      const name = personName(recipient);
-      const link = `<span>&lt;<a href="mailto:${address}">${address}</a>&gt;</span>`;
-      return name ? `${name} ${link}` : link;
     },
     /**
      * Narrows recipient chips to what the send API consumes.

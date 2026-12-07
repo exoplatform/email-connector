@@ -50,6 +50,14 @@ const QUOTE_CLASS = 'gmail_quote ec-quote';
 const ATTRIBUTION_CLASS = 'gmail_attr';
 
 /**
+ * The class of the element holding the original message, inside a reply's blockquote
+ * or under a forward's header. It is how the composer finds the quoted message again
+ * when the user asks for its images (see {@link quotedOriginalOf}), whatever the user
+ * typed around it.
+ */
+export const QUOTED_ORIGINAL_CLASS = 'ec-quoted-original';
+
+/**
  * The bar-and-indent every mail client renders a quote with, written inline because
  * a mail body travels without a stylesheet: whatever is not in the `style`
  * attribute is not there at all on the other side.
@@ -60,10 +68,11 @@ const BLOCKQUOTE_STYLE = 'margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-l
  * Tags whose presence means a stored body is markup rather than the plain text it
  * arrived as. The two genuinely occur: a message is cached exactly as it was
  * received, and a multipart with no text/html part is stored as its text/plain one
- * (see EmailConnectorUtils#getHtmlFromMimeMultipart). The reply quote tells them
- * apart from the markup alone; the forward takes the server's `html` flag, as the
- * reader does, and only when the flag is missing guesses from the markup (see
- * forwardedOriginalBody), where the reader assumes HTML.
+ * (see EmailConnectorUtils#getHtmlFromMimeMultipart). The forward takes the server's
+ * `html` flag, as the reader does, and guesses from the markup only when the flag is
+ * missing (see forwardedOriginalBody), where the reader assumes HTML; the reply quotes a
+ * body recorded as not HTML as text and judges any other from its markup (see
+ * quotedOriginalBody).
  *
  * A named list rather than "anything between angle brackets", because the one thing
  * plain-text mail is full of is angle brackets around addresses — `<bob@acme.com>`
@@ -122,15 +131,20 @@ export function isHtmlBody(body) {
  *   belt as well as braces — they are the quoting a correspondent reading in plain
  *   text will see, once the blockquote around them has been flattened away.
  *
+ * A body the server recorded as not HTML (`html` false) is plain text; any other is judged
+ * from its markup.
+ *
  * @param {string} body - the original message body, as it was received
+ * @param {boolean} [html] - whether the server recorded the body as HTML; undefined only
+ *          when the caller has no server answer
  * @returns {string} the markup to quote, or an empty string when there is nothing
  */
-export function quotedOriginalBody(body) {
+export function quotedOriginalBody(body, html) {
   const original = (body || '').trim();
   if (!original) {
     return '';
   }
-  if (isHtmlBody(original)) {
+  if (html !== false && isHtmlBody(original)) {
     return original;
   }
   return original.split(/\r\n|\r|\n/)
@@ -189,10 +203,12 @@ export function forwardedOriginalBody(body, html) {
  *          already escaped by its caller, which is the only part of this block whose
  *          wording belongs to the UI rather than to the mail
  * @param {string} originalBody - the original message body, as it was received
+ * @param {boolean} [html] - whether the server recorded the body as HTML, as
+ *          {@link quotedOriginalBody} reads it
  * @returns {string} the composer's starting body, or an empty string
  */
-export function replyQuoteBody(attribution, originalBody) {
-  const quoted = quotedOriginalBody(originalBody);
+export function replyQuoteBody(attribution, originalBody, html) {
+  const quoted = quotedOriginalBody(originalBody, html);
   if (!quoted) {
     return '';
   }
@@ -201,8 +217,55 @@ export function replyQuoteBody(attribution, originalBody) {
     `<div class="${QUOTE_CLASS}">`,
     `<div class="${ATTRIBUTION_CLASS}">${attribution}<br></div>`,
     `<blockquote class="${QUOTE_CLASS}" style="${BLOCKQUOTE_STYLE}">`,
-    quoted,
+    markQuotedOriginal(quoted),
     '</blockquote>',
     '</div>',
   ].join('');
+}
+
+/**
+ * The original message wrapped in the element the composer finds it by.
+ *
+ * @param {string} markup - the original message as {@link quotedOriginalBody} or
+ *          {@link forwardedOriginalBody} made it
+ * @returns {string} the wrapped markup, or an empty string when there is none
+ */
+export function markQuotedOriginal(markup) {
+  return markup ? `<div class="${QUOTED_ORIGINAL_CLASS}">${markup}</div>` : '';
+}
+
+/**
+ * What the original message holds in a composed body: the content of the first element
+ * {@link markQuotedOriginal} wrote. The body is parsed in an inert document, which
+ * fetches nothing, whatever the markup refers to.
+ *
+ * @param {string} html - the composed body
+ * @returns {string|null} the quoted markup, or null when the body holds no quoted original
+ */
+export function quotedOriginalOf(html) {
+  const holder = new DOMParser().parseFromString(html || '', 'text/html')
+    .querySelector(`.${QUOTED_ORIGINAL_CLASS}`);
+  return holder ? holder.innerHTML : null;
+}
+
+/**
+ * The message as the reader shows it, for the composer to answer or forward: its body
+ * is the one on screen, which holds remote images back until the user asked for them
+ * (EXO-93684). A reply or a forward therefore quotes what the user saw; it never reads
+ * the message again with its remote content on its own.
+ *
+ * @param {object} email - the message the reader holds
+ * @param {object} shown - the content on screen: as the message was read, or as read
+ *          again once the user loaded its remote content
+ * @returns {object} the message with the content on screen as its content's body and
+ *          remote-content flag; the message itself when it already is what is shown
+ */
+export function answeredEmail(email, shown) {
+  if (!email || !shown || shown === email.content) {
+    return email;
+  }
+  return {
+    ...email,
+    content: { ...email.content, body: shown.body, remoteContentBlocked: !!shown.remoteContentBlocked },
+  };
 }
