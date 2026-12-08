@@ -552,9 +552,9 @@ public interface EmailBoxDAO extends JpaRepository<EmailBoxEntity, Long> {
    * @param folder the folder discriminator
    * @return rows of {@code [id, mailRemoteId, threadId, threadIndexRoot, read,
    *         recent, starred, draftState, draftLocalId, readReceiptRequested,
-   *         readReceiptState]}, newest first
+   *         readReceiptState, sender]}, newest first
    */
-  @Query("SELECT email.id, email.mailRemoteId, email.threadId, email.threadIndexRoot, email.read, email.recent, email.starred, email.draftState, email.draftLocalId, email.readReceiptRequested, email.readReceiptState FROM EmailBoxEntity email WHERE email.userId = :userId AND email.folder = :folder ORDER BY email.receivedDate DESC")
+  @Query("SELECT email.id, email.mailRemoteId, email.threadId, email.threadIndexRoot, email.read, email.recent, email.starred, email.draftState, email.draftLocalId, email.readReceiptRequested, email.readReceiptState, email.sender FROM EmailBoxEntity email WHERE email.userId = :userId AND email.folder = :folder ORDER BY email.receivedDate DESC")
   List<Object[]> findSyncViewByUserIdAndFolder(@Param("userId")
   String userId, @Param("folder")
   String folder);
@@ -1050,6 +1050,25 @@ public interface EmailBoxDAO extends JpaRepository<EmailBoxEntity, Long> {
   Long mailRemoteId, @Param("folder")
   String folder, @Param("threadIndexRoot")
   String threadIndexRoot);
+
+  /**
+   * Blanks the stored sender of one cached message whose server copy names no author
+   * (EXO-93115): a row cached while the sender was read through {@code getFrom()} holds
+   * the {@code Sender} of such a message. Guarded by the sender being set, so a row
+   * pays this once and a row already blank is not written.
+   *
+   * @param userId the mailbox owner: only their own row is written
+   * @param mailRemoteId the message's IMAP UID within its folder
+   * @param folder the folder discriminator scoping the write
+   * @return how many rows were written, 0 or 1
+   */
+  @Transactional
+  @Modifying
+  @Query("UPDATE EmailBoxEntity email SET email.sender = '' WHERE email.userId = :userId AND email.folder = :folder AND email.mailRemoteId = :mailRemoteId AND email.sender IS NOT NULL AND email.sender <> ''")
+  int blankSender(@Param("userId")
+  String userId, @Param("mailRemoteId")
+  Long mailRemoteId, @Param("folder")
+  String folder);
 
   /**
    * The given thread ids repeated once per message, ordered by message date — the

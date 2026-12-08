@@ -225,7 +225,8 @@ public class EmailBoxStorageTest {
     when(emailBoxDAO.findSyncViewByUserIdAndFolder("root", "INBOX"))
                                                                    .thenReturn(List.<Object[]> of(new Object[] { 7L, 1212L,
                                                                        "<t@host>", "", Boolean.TRUE, Boolean.FALSE,
-                                                                       Boolean.TRUE, null, null, Boolean.TRUE, ReadReceiptState.IGNORED }));
+                                                                       Boolean.TRUE, null, null, Boolean.TRUE, ReadReceiptState.IGNORED,
+                                                                       "Meyer,meyer@acme.com" }));
     List<Email> emails = emailBoxStorage.getSyncEmails("root", "INBOX");
     assertEquals(1, emails.size());
     Email email = emails.get(0);
@@ -244,6 +245,8 @@ public class EmailBoxStorageTest {
     // reads to mirror $MDNSent onto pending requests only.
     assertTrue(email.isReadReceiptRequested());
     assertEquals(ReadReceiptState.IGNORED, email.getReadReceiptState());
+    // And who the row says wrote it, for the reconcile to tell a row to blank from one that is.
+    assertEquals("meyer@acme.com", email.getSender().getAddress());
   }
 
   @Test
@@ -255,7 +258,8 @@ public class EmailBoxStorageTest {
     when(emailBoxDAO.findSyncViewByUserIdAndFolder("root", "DRAFTS"))
                                                                     .thenReturn(List.<Object[]> of(new Object[] { 9L, 4242L,
                                                                         "<t@host>", "", Boolean.TRUE, Boolean.FALSE,
-                                                                        Boolean.FALSE, DraftState.DIRTY, "draft-1", Boolean.FALSE, null }));
+                                                                        Boolean.FALSE, DraftState.DIRTY, "draft-1", Boolean.FALSE, null,
+                                                                        "" }));
     Email draft = emailBoxStorage.getSyncEmails("root", "DRAFTS").get(0);
     assertEquals(DraftState.DIRTY, draft.getDraftState());
     assertEquals("draft-1", draft.getDraftLocalId());
