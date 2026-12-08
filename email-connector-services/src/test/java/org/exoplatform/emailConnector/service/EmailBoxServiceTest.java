@@ -5868,6 +5868,41 @@ public class EmailBoxServiceTest {
     verify(emailBoxStorage, never()).createEmail(any(Email.class));
   }
 
+  /**
+   * A row cached before a message with no From was read as one with no author still
+   * carries the Sender as its sender: the reconcile of the known rows blanks it, once,
+   * and only that row. A row whose mail has a From is not touched, and neither is a row
+   * already blank (no statement at all in the steady state).
+   */
+  @Test
+  @SneakyThrows
+  void aRowCachedWithASenderIsBlankedWhenItsMailHasNoFrom() {
+    UserEmailSetting userEmailSetting = userEmailSetting();
+    MimeMessage noFrom = flaggedMessage(false);
+    MimeMessage withFrom = flaggedMessage(false);
+    lenient().when(withFrom.getHeader("From")).thenReturn(new String[] { "Alice Martin <alice@example.com>" });
+    MimeMessage noFromAlreadyBlank = flaggedMessage(false);
+    MimeMessage[] messages = new MimeMessage[] { noFrom, withFrom, noFromAlreadyBlank };
+    // UID 1: cached with the Sender as its sender, the server copy names no author.
+    Email cachedWithTheSender = cachedEmail(1, false, false);
+    cachedWithTheSender.setSender(new EmailSender("Trusted", "trusted@example.com", null, null));
+    // UID 2: cached with its From's author, the server copy still has its From.
+    Email cachedWithItsFrom = cachedEmail(2, false, false);
+    cachedWithItsFrom.setSender(new EmailSender("Alice Martin", "alice@example.com", null, null));
+    // UID 3: no author on the server, already blank in the cache.
+    Email alreadyBlank = cachedEmail(3, false, false);
+    mockInboxWithMessages(userEmailSetting, messages);
+    when(emailBoxStorage.getSyncEmails(TEST_USER, "INBOX")).thenReturn(List.of(cachedWithTheSender,
+                                                                              cachedWithItsFrom,
+                                                                              alreadyBlank));
+
+    emailBoxService.synchronize(TEST_USER);
+
+    verify(emailBoxStorage, times(1)).blankSender(TEST_USER, 1L, "INBOX");
+    verify(emailBoxStorage, times(1)).blankSender(anyString(), anyLong(), anyString());
+    verify(emailBoxStorage, never()).createEmail(any(Email.class));
+  }
+
   @Test
   @SneakyThrows
   void unchangedSnapshotSkipsTheFolderEntirely() {
@@ -7966,7 +8001,7 @@ public class EmailBoxServiceTest {
                  page.getResults().stream().map(EmailSearchResult::getMailRemoteId).collect(Collectors.toList()));
     EmailSearchResult first = page.getResults().get(0);
     assertEquals("weekly report 3", first.getSubject());
-    assertNull(first.getSender());
+    assertNull(first.getSender(), "a hit with no From has no sender, whatever its Sender says");
     assertTrue(first.isRead());
     assertFalse(first.isCached());
     assertNull(first.getEmailId(), "not synced yet: no row to name");
@@ -7975,8 +8010,9 @@ public class EmailBoxServiceTest {
     assertTrue(second.isCached());
     assertEquals(112L, second.getEmailId(), "EXO-90555 -- the cached hit names its own row");
     assertEquals("bob@example.com", second.getSender().getAddress());
-    // ONE batched fetch for the whole page, never one FETCH per hit.
-    verify(inbox, times(1)).fetch(any(Message[].class), any(FetchProfile.class));
+    // ONE batched fetch for the whole page, never one FETCH per hit -- the From header, which
+    // names each hit's sender, rides in it too, since ENVELOPE does not carry it.
+    verify(inbox, times(1)).fetch(any(Message[].class), argThat(profile -> profile.contains("From")));
     verify(inbox).open(Folder.READ_ONLY);
     // The search connection is its own and short-lived: closed before returning.
     verify(inbox).close(false);
@@ -8688,8 +8724,11 @@ public class EmailBoxServiceTest {
   private MimeMessage searchHit(String subject, String fromAddress, Date receivedDate, boolean seen) {
     MimeMessage message = mock(MimeMessage.class);
     lenient().when(message.getSubject()).thenReturn(subject);
+    // The author is the From header. javax.mail's getFrom() answers the Sender when there is
+    // none, which a hit with no From reproduces: reading it would name that Sender.
+    lenient().when(message.getHeader("From")).thenReturn(fromAddress == null ? null : new String[] { fromAddress });
     lenient().when(message.getFrom())
-             .thenReturn(fromAddress == null ? null : new Address[] { new InternetAddress(fromAddress) });
+             .thenReturn(new Address[] { new InternetAddress(fromAddress == null ? "sender-header@example.com" : fromAddress) });
     lenient().when(message.getReceivedDate()).thenReturn(receivedDate);
     lenient().when(message.isSet(Flags.Flag.SEEN)).thenReturn(seen);
     return message;
@@ -11413,7 +11452,7 @@ public class EmailBoxServiceTest {
     UserEmailSetting userEmailSetting = userEmailSetting();
     Folder inbox = mockInboxForSync(userEmailSetting, 1);
     MimeMessage message = (MimeMessage) inbox.getMessages(1, 1)[0];
-    lenient().when(message.getFrom()).thenReturn(new InternetAddress[] { new InternetAddress("news@brand.example") });
+    lenient().when(message.getHeader("From")).thenReturn(new String[] { "news@brand.example" });
     lenient().when(message.getHeader("Authentication-Results"))
              .thenReturn(new String[] { "mx.example.com; spf=pass; dkim=pass; dmarc=pass header.from=brand.example" });
 
@@ -11439,7 +11478,7 @@ public class EmailBoxServiceTest {
     UserEmailSetting userEmailSetting = userEmailSetting();
     Folder inbox = mockInboxForSync(userEmailSetting, 1);
     MimeMessage message = (MimeMessage) inbox.getMessages(1, 1)[0];
-    lenient().when(message.getFrom()).thenReturn(new InternetAddress[] { new InternetAddress("news@brand.example") });
+    lenient().when(message.getHeader("From")).thenReturn(new String[] { "news@brand.example" });
     lenient().when(message.getHeader("Authentication-Results"))
              .thenReturn(new String[] { "mx.example.com; dmarc=pass header.from=brand.example" });
 
@@ -11460,7 +11499,7 @@ public class EmailBoxServiceTest {
     UserEmailSetting userEmailSetting = userEmailSetting();
     Folder inbox = mockInboxForSync(userEmailSetting, 1);
     MimeMessage message = (MimeMessage) inbox.getMessages(1, 1)[0];
-    lenient().when(message.getFrom()).thenReturn(new InternetAddress[] { new InternetAddress("news@brand.example") });
+    lenient().when(message.getHeader("From")).thenReturn(new String[] { "news@brand.example" });
     lenient().when(message.getHeader("Authentication-Results"))
              .thenReturn(new String[] { "mx.example.com; spf=pass", "forged.example; dmarc=pass header.from=brand.example" });
 
@@ -11474,6 +11513,52 @@ public class EmailBoxServiceTest {
     ArgumentCaptor<Email> created = ArgumentCaptor.forClass(Email.class);
     verify(emailBoxStorage).createEmail(created.capture());
     assertFalse(created.getValue().getContent().isDmarcPassed());
+  }
+
+  /**
+   * A message with no From header is stored with no sender, whatever its Sender:
+   * javax.mail's {@code getFrom()} answers the Sender there (reproduced by the stub),
+   * and the stored sender is what the trusted-sender exemption and a COUNTER's proposer
+   * read, so the author must be the From header's alone.
+   */
+  @Test
+  @SneakyThrows
+  void synchronizeStoresNoSenderForAMessageWithNoFrom() {
+    UserEmailSetting userEmailSetting = userEmailSetting();
+    Folder inbox = mockInboxForSync(userEmailSetting, 1);
+    MimeMessage message = (MimeMessage) inbox.getMessages(1, 1)[0];
+    lenient().when(message.getFrom()).thenReturn(new Address[] { new InternetAddress("trusted@example.com", "Trusted") });
+    lenient().when(message.getHeader("Sender")).thenReturn(new String[] { "Trusted <trusted@example.com>" });
+
+    emailBoxService.synchronize(TEST_USER);
+
+    ArgumentCaptor<Email> created = ArgumentCaptor.forClass(Email.class);
+    verify(emailBoxStorage).createEmail(created.capture());
+    assertNull(created.getValue().getSender(), "no From, no author: the Sender is not one");
+    // The From header is read from the batched fetch, not by a FETCH of its own per message.
+    verify(inbox, atLeastOnce()).fetch(any(Message[].class), argThat(profile -> profile.contains("From")));
+  }
+
+  /**
+   * The author of a message that has a From is the From header's first address and its
+   * display name, whatever its Sender names: the display of a normal mail.
+   */
+  @Test
+  @SneakyThrows
+  void synchronizeStoresTheFromHeaderAuthorWhateverTheSender() {
+    UserEmailSetting userEmailSetting = userEmailSetting();
+    Folder inbox = mockInboxForSync(userEmailSetting, 1);
+    MimeMessage message = (MimeMessage) inbox.getMessages(1, 1)[0];
+    lenient().when(message.getHeader("From")).thenReturn(new String[] { "Alice Martin <alice@example.com>" });
+    lenient().when(message.getFrom()).thenReturn(new Address[] { new InternetAddress("trusted@example.com", "Trusted") });
+    lenient().when(message.getHeader("Sender")).thenReturn(new String[] { "Trusted <trusted@example.com>" });
+
+    emailBoxService.synchronize(TEST_USER);
+
+    ArgumentCaptor<Email> created = ArgumentCaptor.forClass(Email.class);
+    verify(emailBoxStorage).createEmail(created.capture());
+    assertEquals("alice@example.com", created.getValue().getSender().getAddress());
+    assertEquals("Alice Martin", created.getValue().getSender().getName());
   }
 
   @Test

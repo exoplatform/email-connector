@@ -23,11 +23,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
+import javax.mail.Address;
 import javax.mail.BodyPart;
 import javax.mail.Message;
 import javax.mail.Session;
+import javax.mail.internet.InternetAddress;
 import javax.mail.internet.MimeBodyPart;
 import javax.mail.internet.MimeMessage;
 import javax.mail.internet.MimeMultipart;
@@ -250,6 +254,121 @@ public class EmailConnectorUtilsTest {
     assertNull(EmailConnectorUtils.canonicalConnectorId(" "));
     assertNull(EmailConnectorUtils.canonicalConnectorId("7a"));
     assertNull(EmailConnectorUtils.canonicalConnectorId("99999999999999999999"));
+  }
+
+  /**
+   * A message with no From has no author, whatever its Sender: javax.mail's
+   * {@code getFrom()} answers the Sender there, which is what the sync used to store as
+   * the author, so a forged Sender borrowed the name and the trust of the person it
+   * named. A real message parsed from its bytes, since a mock of {@code getFrom()} is
+   * the defect's own answer.
+   *
+   * @throws Exception when the message cannot be built
+   */
+  @Test
+  void aMessageWithNoFromHasNoAuthorWhateverItsSender() throws Exception {
+    MimeMessage message = parsed("Sender: Trusted <trusted@example.com>\r\nSubject: hello\r\n\r\nbody");
+
+    assertEquals("trusted@example.com",
+                 ((InternetAddress) message.getFrom()[0]).getAddress(),
+                 "the premise: javax.mail answers the Sender when there is no From");
+    assertEquals(0, EmailConnectorUtils.fromAddresses(message).length);
+  }
+
+  /**
+   * The From header's addresses are the author, in the order written, with the display
+   * name decoded, and the Sender beside them is not one.
+   *
+   * @throws Exception when the message cannot be built
+   */
+  @Test
+  void theAuthorsOfAMessageAreItsFromAddressesAlone() throws Exception {
+    MimeMessage message = parsed("From: =?UTF-8?Q?Andr=C3=A9?= <andre@example.com>, bob@example.com\r\n"
+        + "Sender: trusted@example.com\r\nSubject: hello\r\n\r\nbody");
+
+    Address[] from = EmailConnectorUtils.fromAddresses(message);
+
+    assertEquals(2, from.length);
+    assertEquals("andre@example.com", ((InternetAddress) from[0]).getAddress());
+    assertEquals("Andr\u00e9", ((InternetAddress) from[0]).getPersonal());
+    assertEquals("bob@example.com", ((InternetAddress) from[1]).getAddress());
+    assertEquals("Andr\u00e9", EmailConnectorUtils.getEmailSender(from[0], false).getName());
+  }
+
+  /**
+   * A From that is blank, or that holds no address, names no author either: it does not
+   * fall back on the Sender (IMAP's {@code getFrom()} does, on an empty From too).
+   *
+   * @throws Exception when the message cannot be built
+   */
+  @Test
+  void aBlankFromNeverFallsBackOnTheSender() throws Exception {
+    assertEquals(0, EmailConnectorUtils.fromAddresses(parsed("From: \r\nSender: trusted@example.com\r\n\r\nbody")).length, "blank");
+    assertEquals(0, EmailConnectorUtils.fromAddresses(parsed("Subject: nothing\r\n\r\nbody")).length, "no header at all");
+    assertEquals(0,
+                 EmailConnectorUtils.fromAddresses(parsed("From: <>\r\nSender: trusted@example.com\r\n\r\nbody")).length,
+                 "an empty address names nobody");
+  }
+
+  /**
+   * A From that cannot be parsed has no author, whatever its Sender: the parse is
+   * strict, so an unbalanced quote or bracket or a missing local name is no address,
+   * and raises no exception for the sender's own content.
+   *
+   * @throws Exception when the message cannot be built
+   */
+  @Test
+  void aFromThatCannotBeParsedHasNoAuthor() throws Exception {
+    for (String from : new String[] { "\"unterminated <a@b.example", "Calendar <calendar@google.com", "Foo <a@b>>", "x@y, <", "@b" }) {
+      assertEquals(0,
+                   EmailConnectorUtils.fromAddresses(parsed("From: " + from + "\r\nSender: trusted@example.com\r\n\r\nbody")).length,
+                   from);
+    }
+  }
+
+  /**
+   * The forms a From is written in still parse under the strict reading: a quoted
+   * name holding a comma, an RFC 2047 encoded name, a name in a comment, a bare
+   * address and a list; an unquoted comma in a display name reads as two addresses.
+   *
+   * @throws Exception when the message cannot be built
+   */
+  @Test
+  void theFormsAFromIsWrittenInStillParse() throws Exception {
+    Address[] quoted = EmailConnectorUtils.fromAddresses(parsed("From: \"Doe, John\" <j@x.com>\r\n\r\nbody"));
+    assertEquals(1, quoted.length);
+    assertEquals("j@x.com", ((InternetAddress) quoted[0]).getAddress());
+    assertEquals("Doe, John", ((InternetAddress) quoted[0]).getPersonal());
+
+    Address[] encoded = EmailConnectorUtils.fromAddresses(parsed("From: =?UTF-8?B?w4lyaWM=?= <eric@example.com>\r\n\r\nbody"));
+    assertEquals(1, encoded.length);
+    assertEquals("eric@example.com", ((InternetAddress) encoded[0]).getAddress());
+    assertEquals("\u00c9ric", ((InternetAddress) encoded[0]).getPersonal());
+
+    Address[] commented = EmailConnectorUtils.fromAddresses(parsed("From: a@b.example (Name)\r\n\r\nbody"));
+    assertEquals(1, commented.length);
+    assertEquals("a@b.example", ((InternetAddress) commented[0]).getAddress());
+    assertEquals("Name", ((InternetAddress) commented[0]).getPersonal());
+
+    Address[] bare = EmailConnectorUtils.fromAddresses(parsed("From: alice@example.com\r\n\r\nbody"));
+    assertEquals(1, bare.length);
+    assertEquals("alice@example.com", ((InternetAddress) bare[0]).getAddress());
+
+    Address[] unquotedComma = EmailConnectorUtils.fromAddresses(parsed("From: Doe, John <j@x.com>\r\n\r\nbody"));
+    assertEquals(2, unquotedComma.length);
+    assertEquals("Doe", ((InternetAddress) unquotedComma[0]).getAddress());
+    assertEquals("j@x.com", ((InternetAddress) unquotedComma[1]).getAddress());
+  }
+
+  /**
+   * A message parsed from its raw bytes, as the server hands it over.
+   *
+   * @param raw the message source
+   * @return the message
+   * @throws Exception when it cannot be parsed
+   */
+  private MimeMessage parsed(String raw) throws Exception {
+    return new MimeMessage(Session.getInstance(new Properties()), new ByteArrayInputStream(raw.getBytes(StandardCharsets.UTF_8)));
   }
 
   @Test
