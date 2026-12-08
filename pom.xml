@@ -29,7 +29,7 @@
     <org.exoplatform.commons-exo.version>7.3.x-SNAPSHOT</org.exoplatform.commons-exo.version>
     <addon.exo.documents.version>7.3.x-SNAPSHOT</addon.exo.documents.version>
     <!-- The agenda add-on, into which a mail's invitation is landed (AgendaInvitationCalendarPlugin); provided, never shipped -->
-    <addon.exo.agenda.version>7.3.x-maintenance-SNAPSHOT</addon.exo.agenda.version>
+    <addon.exo.agenda.version>7.3.x-SNAPSHOT</addon.exo.agenda.version>
     <!-- vCard parsing for the CardDAV address book sync -->
     <ez-vcard.version>0.12.1</ez-vcard.version>
     <!-- iCalendar parsing of the invitations a mail carries: the version the agenda
