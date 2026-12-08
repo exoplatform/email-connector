@@ -26,8 +26,8 @@
   </scm>
   <properties>
     <!-- 3rd party libraries versions -->
-    <org.exoplatform.commons-exo.version>7.3.x-SNAPSHOT</org.exoplatform.commons-exo.version>
-    <addon.exo.documents.version>7.3.x-SNAPSHOT</addon.exo.documents.version>
+    <org.exoplatform.commons-exo.version>7.3.0-20261207</org.exoplatform.commons-exo.version>
+    <addon.exo.documents.version>7.3.0-20261207</addon.exo.documents.version>
     <!-- vCard parsing for the CardDAV address book sync -->
     <ez-vcard.version>0.12.1</ez-vcard.version>
     <!-- iCalendar parsing of the invitations a mail carries: the version the agenda
