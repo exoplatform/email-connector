@@ -89,10 +89,10 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <div v-if="heldLabel && invitation.newerRevision" class="caption text-sub-title invitation-newer-revision">
           {{ $t('emailConnector.mailBox.invitation.newerRevision') }}
         </div>
-        <!-- A change to the user's calendar that does not come from the event's organiser:
-             shown, never landed. -->
+        <!-- An addition to the user's calendar, or a change to it, that does not come from
+             the event's organiser: shown, never landed. -->
         <div v-if="invitation.organizerUnverified" class="caption warning--text invitation-unverified">
-          <v-icon size="12" class="warning--text me-1">fas fa-exclamation-triangle</v-icon>{{ $t('emailConnector.mailBox.invitation.unverified') }}
+          <v-icon size="12" class="warning--text me-1">fas fa-exclamation-triangle</v-icon>{{ unverifiedLabel }}
         </div>
         <div v-if="answerLabel" class="mt-2 font-weight-bold invitation-answer">{{ answerLabel }}</div>
         <div
@@ -276,6 +276,15 @@ export default {
         : this.$t('emailConnector.mailBox.invitation.held');
     },
     /**
+     * What a message not from its organiser says: that it is not added when the calendar
+     * holds nothing of the event, that it does not change the calendar otherwise.
+     *
+     * @returns {String} the sentence
+     */
+    unverifiedLabel() {
+      return this.$t(this.$emailConnectorMailBoxService.invitationUnverifiedKey(this.invitation));
+    },
+    /**
      * @returns {String} "Add to my calendar", or "Update my calendar" for the
      * organiser's newer revision of an event the calendar holds
      */
@@ -419,7 +428,7 @@ export default {
       return call()
         .then(invitation => this.landed(invitation, pending))
         .catch(error => {
-          this.$root.$emit('alert-message', this.$t(this.$emailConnectorMailBoxService.invitationLandingError(error)), 'error');
+          this.$root.$emit('alert-message', this.$t(this.$emailConnectorMailBoxService.invitationLandingError(error, this.invitation)), 'error');
         })
         .finally(() => {
           this.busy = false;

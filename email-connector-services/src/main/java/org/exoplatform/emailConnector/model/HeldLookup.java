@@ -19,8 +19,9 @@ package org.exoplatform.emailConnector.model;
 /**
  * What the add-on holding the user's calendar said about an invitation (EXO-90873):
  * whether it answered in time, and the copy it holds when it does. "Nothing held" and
- * "nothing said" read alike on the card; they do not where a landing depends on whether
- * the calendar holds the event already.
+ * "nothing said" read alike on the card, and alike to the reader's guard: a mail naming
+ * an organiser and not from them is refused as a first copy in both cases.
+ * {@code answered} is read by the lookup's tests only.
  *
  * @param answered whether the add-on answered: false on a late answer, a full
  *          executor, a failure, or no add-on to ask
