@@ -41,6 +41,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       </template>
       <email-connector-mail-box-drawer-list-item-detail-action-menu-items
         :email="email"
+        :shown-content="shownContent"
         :in-thread="inThread" />
     </v-menu>
   </v-list-item-action>
@@ -52,6 +53,12 @@ export default {
     email: {
       type: Object,
       default: () => null,
+    },
+    // The content on screen, passed straight through to the menu items, whose reply all
+    // and forward quote what the reader shows.
+    shownContent: {
+      type: Object,
+      default: null,
     },
     // Passed straight through to the menu items, which is where it decides anything.
     inThread: {

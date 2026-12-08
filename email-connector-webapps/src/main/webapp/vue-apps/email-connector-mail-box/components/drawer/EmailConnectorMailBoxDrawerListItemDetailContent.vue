@@ -159,6 +159,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           <email-connector-mail-box-drawer-list-item-detail-action-menu
             v-if="!unavailable"
             :email="email"
+            :shown-content="content"
             :in-thread="inThread" />
         </div>
       </v-list-item-action>
@@ -204,6 +205,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { personLabel } from '../../js/EmailRecipientDisplay.js';
+import { answeredEmail } from '../../js/EmailReplyQuote.js';
 import { SCHEDULED_ACTIONS } from '../../js/EmailConnectorScheduledSendService.js';
 
 export default {
@@ -508,8 +510,14 @@ export default {
         .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.remoteContent.loadError'), 'error'))
         .finally(() => this.remoteContentLoading = false);
     },
+    /**
+     * Opens the composer on a reply to this message, quoting what the reader shows: the
+     * remote images stay held back unless the user loaded them here.
+     *
+     * @returns {void}
+     */
     openReplyEmailDrawer() {
-      this.$root.$emit('open-new-email-drawer', this.email);
+      this.$root.$emit('open-new-email-drawer', answeredEmail(this.email, this.content));
     }
   }
 };
