@@ -806,8 +806,7 @@ class CalendarInvitationServiceTest {
    * Neither a Sender naming the organiser behind an outside From, nor an ORGANIZER
    * whose SENT-BY names the sender, makes a mail the organiser's: SENT-BY is read from
    * the object the check verifies, and the Sender is not what DMARC authenticates.
-   * Both are refused, and a first invitation landed from such a mail says it is not
-   * from its organiser.
+   * Both are refused, and so is a first invitation from such a mail.
    *
    * @throws Exception never
    */
@@ -839,12 +838,19 @@ class CalendarInvitationServiceTest {
                  assertThrows(IllegalArgumentException.class, () -> service.removeFromCalendar(EMAIL_ID, USER)).getMessage());
     verify(invitationLandingService, never()).land(any(), any());
 
-    // A first invitation from her is still added, carrying the verdict.
+    // A first invitation from such a mail is refused too.
     when(invitationLandingService.lookUpHeld(any())).thenReturn(HeldLookup.answered(null));
     givenTheCalendarPart("google-weekly-request.ics");
+    assertTrue(service.getInvitation(EMAIL_ID, USER).isOrganizerUnverified());
+    assertEquals(CalendarInvitationService.UNVERIFIED,
+                 assertThrows(IllegalArgumentException.class, () -> service.addToCalendar(EMAIL_ID, USER)).getMessage());
+    verify(invitationLandingService, never()).land(any(), any());
+
+    // The same invitation from her own address is added, carrying the verdict.
+    authors = List.of("olivia@partner.example");
     givenTheLanding(landing, CalendarLanding.LANDED, "/portal/dw/agenda?eventId=77");
     assertEquals(CalendarLanding.LANDED, service.addToCalendar(EMAIL_ID, USER).getLanding());
-    assertFalse(landing.getValue().fromOrganizer(), "the add-on must not change a copy on its strength");
+    assertTrue(landing.getValue().fromOrganizer());
   }
 
   /**
@@ -919,24 +925,30 @@ class CalendarInvitationServiceTest {
   }
 
   /**
-   * A first invitation is added whoever sent it, once the calendar said it holds no
-   * copy. When the calendar could not say in time, adding it could change a copy: only
-   * its organiser's mail is then offered and landed.
+   * A first invitation is added from its organiser's mail only, whether the calendar
+   * said it holds nothing for the event or could not say in time. The card says it is
+   * not from its organiser and offers no addition, adding it is refused, and an answer
+   * to it leaves for the organiser without landing anything.
    *
    * @throws Exception never
    */
   @Test
-  void aFirstInvitationIsAddedWhoeverSentItOnceTheCalendarSaidItHoldsNone() throws Exception {
+  void aFirstInvitationIsAddedOnlyFromItsOrganiser() throws Exception {
     when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(true);
     ArgumentCaptor<InvitationLanding> landing = ArgumentCaptor.forClass(InvitationLanding.class);
     givenTheLanding(landing, CalendarLanding.LANDED, "/portal/dw/agenda?eventId=77");
+    List<EmailBoxService.OutgoingMessageFactory> factories = captureTransmissions();
     email.setSender(new EmailSender("Relay", "relay@lists.partner.example", null, null));
 
+    // The calendar said it holds nothing for the event.
     CalendarInvitation invitation = service.getInvitation(EMAIL_ID, USER);
-    assertFalse(invitation.isOrganizerUnverified());
-    assertTrue(invitation.isLandable());
-    assertEquals(CalendarLanding.LANDED, service.addToCalendar(EMAIL_ID, USER).getLanding());
+    assertFalse(invitation.isHeld());
+    assertTrue(invitation.isOrganizerUnverified());
+    assertFalse(invitation.isLandable());
+    assertEquals(CalendarInvitationService.UNVERIFIED,
+                 assertThrows(IllegalArgumentException.class, () -> service.addToCalendar(EMAIL_ID, USER)).getMessage());
 
+    // It could not say in time.
     when(invitationLandingService.lookUpHeld(any())).thenReturn(HeldLookup.unanswered());
     invitation = service.getInvitation(EMAIL_ID, USER);
     assertTrue(invitation.isOrganizerUnverified());
@@ -944,11 +956,99 @@ class CalendarInvitationServiceTest {
     assertEquals(CalendarInvitationService.UNVERIFIED,
                  assertThrows(IllegalArgumentException.class, () -> service.addToCalendar(EMAIL_ID, USER)).getMessage());
 
+    // The invitation is still answered, to its organiser, and nothing is landed.
+    CalendarInvitation answered = service.respond(EMAIL_ID, USER, InvitationAnswer.ACCEPTED);
+    assertEquals(1, factories.size(), "the answer leaves for the organiser");
+    assertEquals(CalendarLanding.REFUSED, answered.getLanding());
+    verify(invitationLandingService, never()).land(any(), any());
+
+    // The organiser's own mail is added, carrying the verdict.
+    when(invitationLandingService.lookUpHeld(any())).thenReturn(HeldLookup.answered(null));
     email.setSender(new EmailSender("Olivia", "olivia@partner.example", null, null));
     invitation = service.getInvitation(EMAIL_ID, USER);
     assertFalse(invitation.isOrganizerUnverified());
     assertTrue(invitation.isLandable(), "the organiser's own mail is offered as before");
+    assertEquals(CalendarLanding.LANDED, service.addToCalendar(EMAIL_ID, USER).getLanding());
     verify(invitationLandingService).land(any(), any());
+    assertTrue(landing.getValue().fromOrganizer());
+  }
+
+  /**
+   * A copy naming the organiser but not sent by them is neither offered nor added while
+   * the calendar holds nothing for the event; the organiser's own mail then is.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aCopyNotFromItsOrganiserIsNotAddedWhateverItsSequenceOrDate() throws Exception {
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(true);
+    ArgumentCaptor<InvitationLanding> landing = ArgumentCaptor.forClass(InvitationLanding.class);
+    givenTheLanding(landing, CalendarLanding.LANDED, "/portal/dw/agenda?eventId=77");
+    String request = fixtureText("google-weekly-request.ics");
+    givenTheCalendarPartText(request.replace("SEQUENCE:2", "SEQUENCE:99").replace("20261005T100000", "20261006T100000"));
+    email.setSender(new EmailSender("Bob", "bob@partner.example", null, null));
+
+    CalendarInvitation copy = service.getInvitation(EMAIL_ID, USER);
+
+    assertEquals(99, copy.getSequence());
+    assertTrue(copy.isOrganizerUnverified());
+    assertFalse(copy.isLandable());
+    assertEquals(CalendarInvitationService.UNVERIFIED,
+                 assertThrows(IllegalArgumentException.class, () -> service.addToCalendar(EMAIL_ID, USER)).getMessage());
+    verify(invitationLandingService, never()).land(any(), any());
+
+    givenTheCalendarPartText(request.replace("SEQUENCE:2", "SEQUENCE:1"));
+    email.setSender(new EmailSender("Olivia", "OLIVIA@partner.example", null, null));
+    assertTrue(service.getInvitation(EMAIL_ID, USER).isLandable());
+    assertEquals(CalendarLanding.LANDED, service.addToCalendar(EMAIL_ID, USER).getLanding());
+    assertEquals(1, landing.getValue().sequence());
+    assertTrue(landing.getValue().fromOrganizer());
+  }
+
+  /**
+   * A published event naming no organiser has none to compare the sender with: it is
+   * added whoever sent it, as before.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aPublishedEventNamingNoOrganiserIsAddedWhoeverSentIt() throws Exception {
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(true);
+    ArgumentCaptor<InvitationLanding> landing = ArgumentCaptor.forClass(InvitationLanding.class);
+    givenTheLanding(landing, CalendarLanding.LANDED, "/portal/dw/agenda?eventId=77");
+    givenTheCalendarPartText(fixtureText("google-weekly-request.ics").replace("METHOD:REQUEST", "METHOD:PUBLISH")
+                                                                     .replace("ORGANIZER;CN=Olivia Organizer:mailto:olivia@partner.example\r\n", "")
+                                                                     .replace("ORGANIZER;CN=Olivia Organizer:mailto:olivia@partner.example\n", ""));
+    email.setSender(new EmailSender("Relay", "relay@lists.partner.example", null, null));
+
+    CalendarInvitation invitation = service.getInvitation(EMAIL_ID, USER);
+
+    assertNull(invitation.getOrganizer());
+    assertFalse(invitation.isOrganizerUnverified());
+    assertTrue(invitation.isLandable());
+    assertEquals(CalendarLanding.LANDED, service.addToCalendar(EMAIL_ID, USER).getLanding());
+    assertFalse(landing.getValue().fromOrganizer(), "nobody to be the organiser");
+  }
+
+  /**
+   * A mail not from its organiser, about an event the calendar holds at this very
+   * revision, is not told as an addition it never was: the card says the event is in
+   * the calendar, as it did.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aMailNotFromItsOrganiserAboutTheRevisionTheCalendarHoldsIsJustHeld() throws Exception {
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(true);
+    when(invitationLandingService.lookUpHeld(any())).thenReturn(heldCopy(new HeldInvitation(77L, "/portal/dw/agenda?eventId=77", InvitationAnswer.ACCEPTED, 2)));
+    email.setSender(new EmailSender("Relay", "relay@lists.partner.example", null, null));
+
+    CalendarInvitation invitation = service.getInvitation(EMAIL_ID, USER);
+
+    assertTrue(invitation.isHeld());
+    assertFalse(invitation.isOrganizerUnverified());
+    assertFalse(invitation.isNewerRevision());
+    assertFalse(invitation.isLandable());
   }
 
   /**
@@ -979,6 +1079,102 @@ class CalendarInvitationServiceTest {
     assertTrue(accepted.isOrganizerUnverified());
     assertEquals(CalendarLanding.REFUSED, accepted.getLanding());
     verify(invitationLandingService, never()).land(any(), any());
+  }
+
+  /**
+   * The calendar's add-on could not say it holds a calendar for the user when the mail
+   * was read, so the reader never asked what it holds: an answer to a mail naming an
+   * organiser and not from them still leaves for the organiser, but nothing is handed to
+   * the calendar and the card offers no addition, even when the calendar can be asked
+   * again by then.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anAnswerToAMailNotFromItsOrganiserLandsNothingWhenTheCalendarWasNotAskedAtRead() throws Exception {
+    // false when the mail is read, true by the time the answer lands
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(false, true);
+    // What the calendar would say now is not what the reader was told: not asked.
+    lenient().when(invitationLandingService.lookUpHeld(any())).thenReturn(heldCopy(new HeldInvitation(77L, "/portal/dw/agenda?eventId=77", InvitationAnswer.DECLINED, 2)));
+    List<EmailBoxService.OutgoingMessageFactory> factories = captureTransmissions();
+    email.setSender(new EmailSender("Mallory", "mallory@partner.example", null, null));
+
+    CalendarInvitation answered = service.respond(EMAIL_ID, USER, InvitationAnswer.ACCEPTED);
+
+    assertEquals(1, factories.size(), "the answer leaves for the organiser");
+    assertEquals(InvitationAnswer.ACCEPTED, answered.getAnswer());
+    assertEquals(CalendarLanding.REFUSED, answered.getLanding());
+    assertFalse(answered.isLandable(), "no addition is offered for a mail not from its organiser");
+    verify(invitationLandingService, never()).land(any(), any());
+  }
+
+  /**
+   * The calendar held the event when the mail was read and does not any more when the
+   * answer lands: the answer leaves for the organiser, and a mail not from them creates
+   * no copy.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anAnswerToAMailNotFromItsOrganiserLandsNothingOnceTheCopyIsGone() throws Exception {
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(true);
+    when(invitationLandingService.lookUpHeld(any())).thenReturn(heldCopy(new HeldInvitation(77L, "/portal/dw/agenda?eventId=77", InvitationAnswer.DECLINED, 2)),
+                                                                HeldLookup.answered(null));
+    List<EmailBoxService.OutgoingMessageFactory> factories = captureTransmissions();
+    email.setSender(new EmailSender("Mallory", "mallory@partner.example", null, null));
+
+    CalendarInvitation answered = service.respond(EMAIL_ID, USER, InvitationAnswer.ACCEPTED);
+
+    assertTrue(answered.isHeld(), "the card was told the calendar held it");
+    assertEquals(1, factories.size(), "the answer leaves for the organiser");
+    assertEquals(CalendarLanding.REFUSED, answered.getLanding());
+    verify(invitationLandingService, never()).land(any(), any());
+  }
+
+  /**
+   * A user whose calendar no add-on holds has nothing to refuse: the answer to a mail
+   * not from its organiser leaves for the organiser, nothing is handed over and the
+   * card is told nothing of a landing, as before.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anAnswerToAMailNotFromItsOrganiserSaysNothingOfALandingWhenNoAddonHoldsACalendar() throws Exception {
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(false);
+    List<EmailBoxService.OutgoingMessageFactory> factories = captureTransmissions();
+    email.setSender(new EmailSender("Mallory", "mallory@partner.example", null, null));
+
+    CalendarInvitation answered = service.respond(EMAIL_ID, USER, InvitationAnswer.ACCEPTED);
+
+    assertEquals(1, factories.size(), "the answer leaves for the organiser");
+    assertEquals(InvitationAnswer.ACCEPTED, answered.getAnswer());
+    assertNull(answered.getLanding(), "nothing was refused: there was no calendar to land in");
+    verify(invitationLandingService, never()).land(any(), any());
+  }
+
+  /**
+   * An answer to a mail not from its organiser, about an event the calendar holds, still
+   * carries the answer to that copy: it is handed over as not from the organiser, which
+   * lets the add-on record the answer and nothing else.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anAnswerToAMailNotFromItsOrganiserIsLandedOnTheCopyTheCalendarHolds() throws Exception {
+    when(invitationLandingService.holdsCalendarFor(USER)).thenReturn(true);
+    when(invitationLandingService.lookUpHeld(any())).thenReturn(heldCopy(new HeldInvitation(77L, "/portal/dw/agenda?eventId=77", InvitationAnswer.DECLINED, 2)));
+    ArgumentCaptor<InvitationLanding> landing = ArgumentCaptor.forClass(InvitationLanding.class);
+    givenTheLanding(landing, CalendarLanding.UPDATED, "/portal/dw/agenda?eventId=77");
+    List<EmailBoxService.OutgoingMessageFactory> factories = captureTransmissions();
+    email.setSender(new EmailSender("Mallory", "mallory@partner.example", null, null));
+
+    CalendarInvitation answered = service.respond(EMAIL_ID, USER, InvitationAnswer.ACCEPTED);
+
+    assertEquals(1, factories.size());
+    assertEquals(CalendarLanding.UPDATED, answered.getLanding());
+    verify(invitationLandingService).land(any(), any());
+    assertEquals(InvitationAnswer.ACCEPTED, landing.getValue().answer());
+    assertFalse(landing.getValue().fromOrganizer(), "the add-on records the answer, it changes nothing else");
   }
 
   /**

@@ -159,8 +159,22 @@ const LANDING_MESSAGES = {
 const LANDING_ERRORS = {
   'emailConnector.invitation.notLandable': 'emailConnector.mailBox.invitation.notLandable',
   'emailConnector.invitation.cancelled': 'emailConnector.mailBox.invitation.cancelled',
-  'emailConnector.invitation.unverified': 'emailConnector.mailBox.invitation.unverified',
 };
+const UNVERIFIED = 'emailConnector.invitation.unverified';
+
+/**
+ * What the reader says of a message that names an organiser and is not from them: that
+ * it does not change the user's calendar when it is about an event the calendar holds
+ * or a cancellation, that it is not added otherwise.
+ *
+ * @param {Object} invitation the invitation as the server returned it
+ * @returns {String} the key of the sentence
+ */
+export function invitationUnverifiedKey(invitation) {
+  return invitation?.held || invitation?.cancelled
+    ? 'emailConnector.mailBox.invitation.unverified'
+    : 'emailConnector.mailBox.invitation.unverifiedNotAdded';
+}
 
 /**
  * What the reader says of an invitation's landing in the user's calendar after a
@@ -220,9 +234,13 @@ function landInvitation(emailId, method) {
  * What the reader says when adding or removing was refused.
  *
  * @param {Error} error the refusal, {code, status}
+ * @param {Object} invitation the invitation the card shows, to tell a refused addition from a refused change
  * @returns {String} the key of the sentence
  */
-export function invitationLandingError(error) {
+export function invitationLandingError(error, invitation) {
+  if (error?.code === UNVERIFIED) {
+    return invitationUnverifiedKey(invitation);
+  }
   return LANDING_ERRORS[error?.code] || 'emailConnector.mailBox.invitation.landingFailed';
 }
 
