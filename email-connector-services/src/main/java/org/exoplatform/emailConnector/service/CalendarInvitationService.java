@@ -587,7 +587,7 @@ public class CalendarInvitationService {
     }
     parsed = parsed.withFromOrganizer(fromOrganizer(read.authors(), invitation));
     if (invitation.getRespondent() == null && CalendarInvitationUtils.METHOD_COUNTER.equals(invitation.getMethod())) {
-      invitation.setRespondent(proposer(email, invitation));
+      invitation.setRespondent(proposer(read.authors(), invitation));
     }
     String agendaUrl = AgendaEventLinks.localAgendaLink(invitation.getUid(), parsed.url(), ownDomain());
     if (agendaUrl != null) {
@@ -730,20 +730,24 @@ public class CalendarInvitationService {
 
   /**
    * Who proposes the change a COUNTER listing several attendees carries: the attendee
-   * whose address is the mail's sender's; null when none is.
+   * whose address is the mail's author's, its first {@code From} address, compared as
+   * {@link #bareAddress} compares; null when none is, and for a mail with no
+   * {@code From}, whatever its {@code Sender} says. Read from
+   * the {@code From} the server read, not from the stored sender: a row cached by an
+   * earlier version of the sync holds the {@code Sender} of a mail with no {@code From}.
    *
-   * @param email the message, for its sender
+   * @param authors the {@code From} addresses the server read
    * @param invitation the COUNTER
    * @return the attendee, or null
    */
-  private static CalendarInvitationPerson proposer(Email email, CalendarInvitation invitation) {
-    String sender = email.getSender() == null ? null : StringUtils.trimToNull(email.getSender().getAddress());
+  private static CalendarInvitationPerson proposer(List<String> authors, CalendarInvitation invitation) {
+    String sender = authors == null || authors.isEmpty() ? null : bareAddress(authors.get(0));
     if (sender == null) {
       return null;
     }
     return invitation.getAttendees()
                      .stream()
-                     .filter(attendee -> StringUtils.equalsIgnoreCase(sender, attendee.getAddress()))
+                     .filter(attendee -> sender.equals(bareAddress(attendee.getAddress())))
                      .findFirst()
                      .orElse(null);
   }

@@ -513,7 +513,8 @@ public class EmailBoxService {
   // Every header createEmails reads per message. They must be fetched in the one batched
   // FETCH: JavaMail otherwise goes back to the server for each header of each message.
   private static final List<String> PREFETCHED_HEADERS                                        =
-                                                                                              List.of(HEADER_REFERENCES,
+                                                                                              List.of(EmailConnectorUtils.HEADER_FROM,
+                                                                                                      HEADER_REFERENCES,
                                                                                                       HEADER_IN_REPLY_TO,
                                                                                                       HEADER_THREAD_INDEX,
                                                                                                       HEADER_AUTO_SUBMITTED,
@@ -7224,10 +7225,10 @@ public class EmailBoxService {
   /**
    * The bare addresses a message says it is from: every {@code From} address. The
    * {@code Sender} is not one: DMARC authenticates the {@code From} domain only. Read
-   * from the {@code From} header itself, since {@code getFrom()} answers the
-   * {@code Sender} (the envelope's sender on IMAP) when there is no {@code From}: a
-   * message with no {@code From} has no author. A header that cannot be parsed adds
-   * nothing.
+   * through {@link EmailConnectorUtils#fromAddresses}, the one reader of the {@code From}
+   * header, since {@code getFrom()} answers the {@code Sender} (the envelope's sender on
+   * IMAP) when there is no {@code From}: a message with no {@code From} has no author. A
+   * header that cannot be parsed adds nothing.
    *
    * @param message the message, as the server reads it
    * @return the addresses, possibly empty
@@ -7235,13 +7236,9 @@ public class EmailBoxService {
   static List<String> authorsOf(Message message) {
     List<String> authors = new ArrayList<>();
     try {
-      String[] headers = message.getHeader("From");
-      Address[] from = headers == null || headers.length == 0 ? null : InternetAddress.parseHeader(String.join(",", headers), true);
-      if (from != null) {
-        for (Address address : from) {
-          if (address instanceof InternetAddress internetAddress && StringUtils.isNotBlank(internetAddress.getAddress())) {
-            authors.add(internetAddress.getAddress().trim());
-          }
+      for (Address address : EmailConnectorUtils.fromAddresses(message)) {
+        if (address instanceof InternetAddress internetAddress && StringUtils.isNotBlank(internetAddress.getAddress())) {
+          authors.add(internetAddress.getAddress().trim());
         }
       }
     } catch (MessagingException e) {
@@ -16081,11 +16078,10 @@ public class EmailBoxService {
               fetchedParts.record(mailTypeOf(message), messageParts.sum());
             }
           }
-          EmailSender emailSender = message.getFrom() != null
-                                    && message.getFrom().length != 0 ?
-                                                                     EmailConnectorUtils.getEmailSender(message.getFrom()[0],
-                                                                                                        false) :
-                                                                     null;
+          // The From header's author, never Message#getFrom(), which answers the Sender of
+          // a message with no From: that stored sender decides the trusted-sender
+          // exemption and a COUNTER's proposer.
+          EmailSender emailSender = senderOf(message);
           List<EmailRecipient> emailToRecipients =
                                                  EmailConnectorUtils.getEmailRecipients(message.getRecipients(Message.RecipientType.TO),
                                                                                         username,
@@ -16252,6 +16248,7 @@ public class EmailBoxService {
           }
         }
         backfillThreadingIfNeeded(email, message, messageUid, username, folderKey);
+        blankSenderOfAMailWithNoFrom(email, message, messageUid, username, folderKey);
       } catch (Exception e) {
         LOG.warn("Error reconciling a cached email of user {} in folder {}", username, folderKey, e);
       }
@@ -16333,6 +16330,31 @@ public class EmailBoxService {
         mergeThreadsSharingRoot(username, email.getThreadId(), threadIndexRoot);
       }
       emailBoxStorage.updateThreadIndexRoot(username, messageUid, folderKey, threadIndexRoot != null ? threadIndexRoot : "");
+    }
+  }
+
+  /**
+   * Blanks the sender a row was cached with when its server copy names no author: a row
+   * cached while the sender was read through {@code Message#getFrom()} holds the
+   * {@code Sender} of a message with no {@code From}, which the trusted-sender exemption
+   * and the reader would take for its author. Decided from the stored sender and the
+   * {@code From} header the batched fetch already brought, so a row with a {@code From},
+   * or one already blank, costs no statement, and a row pays the one guarded write once.
+   *
+   * @param email the cached row, from the light sync view
+   * @param message the live server message, headers already prefetched
+   * @param messageUid the message's IMAP UID
+   * @param username the mailbox owner
+   * @param folderKey the {@link MailFolder} discriminator scoping the write
+   * @throws MessagingException if the {@code From} header cannot be read
+   */
+  private void blankSenderOfAMailWithNoFrom(Email email,
+                                            Message message,
+                                            long messageUid,
+                                            String username,
+                                            String folderKey) throws MessagingException {
+    if (email.getSender() != null && StringUtils.isNotBlank(email.getSender().getAddress()) && senderOf(message) == null) {
+      emailBoxStorage.blankSender(username, messageUid, folderKey);
     }
   }
 
@@ -17070,9 +17092,7 @@ public class EmailBoxService {
           results.add(withMessageKind(new EmailSearchResult(messageUid,
                                             folder,
                                             page[i].getSubject(),
-                                            page[i].getFrom() != null && page[i].getFrom().length != 0
-                                                ? EmailConnectorUtils.getEmailSender(page[i].getFrom()[0], false)
-                                                : null,
+                                            senderOf(page[i]),
                                             page[i].getReceivedDate(),
                                             page[i].isSet(Flags.Flag.SEEN),
                                             page[i].isSet(Flags.Flag.FLAGGED),
@@ -17544,6 +17564,8 @@ public class EmailBoxService {
     fetchProfile.add(FetchProfile.Item.FLAGS);
     fetchProfile.add(FetchProfile.Item.ENVELOPE);
     fetchProfile.add(UIDFolder.FetchProfileItem.UID);
+    // The author of each hit is its From header (senderOf), in the same batched command.
+    fetchProfile.add(EmailConnectorUtils.HEADER_FROM);
     // What each hit's kind is decided on (EXO-91995), in the same batched command: the
     // headers and the MIME structure. Only a delivery status report then costs one more
     // fetch, of its status part.
@@ -17552,6 +17574,21 @@ public class EmailBoxService {
     }
     fetchProfile.add(FetchProfile.Item.CONTENT_INFO);
     return fetchProfile;
+  }
+
+  /**
+   * The sender a received message shows and is stored with: its {@code From} header's
+   * first address, none for a message with no {@code From}, whatever its {@code Sender}
+   * says ({@link EmailConnectorUtils#fromAddresses}).
+   *
+   * @param message the message, with the {@code From} header fetched with it
+   *          ({@link #PREFETCHED_HEADERS}, {@link #buildSearchResultFetchProfile})
+   * @return the sender, or null when the message names none
+   * @throws MessagingException when its headers cannot be read
+   */
+  private static EmailSender senderOf(Message message) throws MessagingException {
+    Address[] from = EmailConnectorUtils.fromAddresses(message);
+    return from.length != 0 ? EmailConnectorUtils.getEmailSender(from[0], false) : null;
   }
 
   /**

@@ -392,6 +392,63 @@ class CalendarInvitationServiceTest {
   }
 
   /**
+   * A COUNTER with no From names no proposer, whatever its Sender: the proposer is the
+   * attendee the From the server reads names, never the stored sender, which a row
+   * cached by an earlier sync holds as the Sender of such a mail.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aCounterWithNoFromNamesNoProposer() throws Exception {
+    givenTheCalendarPart("counter-two-attendees.ics");
+
+    // A stored sender that is the Sender of a mail with no From, an attendee's address.
+    email.setSender(new EmailSender("Meyer", "meyer@acme.com", null, null));
+    authors = List.of();
+    assertNull(service.getInvitation(EMAIL_ID, USER).getRespondent(), "no From, no proposer");
+
+    // The From the server reads decides, not the stored sender.
+    email.setSender(new EmailSender("Somebody", "somebody@partner.example", null, null));
+    authors = List.of("MEYER@acme.com");
+    assertEquals("meyer@acme.com", service.getInvitation(EMAIL_ID, USER).getRespondent().getAddress());
+  }
+
+  /**
+   * A look-alike of an attendee's address is nobody's proposal: {@code İ} is not an
+   * {@code i}, so {@code alİce@acme.com} is not {@code alice@acme.com}, which a
+   * case-insensitive comparison of the whole address would take it for.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aLookAlikeOfAnAttendeeIsNotTheProposer() throws Exception {
+    givenTheCalendarPart("counter-two-attendees.ics");
+    authors = List.of("al\u0130ce@acme.com");
+    assertNull(service.getInvitation(EMAIL_ID, USER).getRespondent());
+
+    authors = List.of("ALICE@acme.com");
+    assertEquals("alice@acme.com", service.getInvitation(EMAIL_ID, USER).getRespondent().getAddress(), "ASCII case still does not count");
+  }
+
+  /**
+   * The Kelvin sign ({@code U+212A}) lower-cases to an ASCII {@code k}, so a comparison
+   * that lower-cases the whole address takes {@code kelly@acme.com} written with it for
+   * {@code kelly@acme.com}: it is not the attendee, and the ASCII {@code Kelly@acme.com}
+   * still is.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aKelvinSignLookAlikeOfAnAttendeeIsNotTheProposer() throws Exception {
+    givenTheCalendarPartText(fixtureText("counter-two-attendees.ics").replace("alice@acme.com", "kelly@acme.com"));
+    authors = List.of("\u212Aelly@acme.com");
+    assertNull(service.getInvitation(EMAIL_ID, USER).getRespondent());
+
+    authors = List.of("Kelly@acme.com");
+    assertEquals("kelly@acme.com", service.getInvitation(EMAIL_ID, USER).getRespondent().getAddress(), "ASCII case still does not count");
+  }
+
+  /**
    * Another eXo's event, this deployment's UID with a link elsewhere, and an event with
    * no link are ordinary invitations: never linked to this portal's Agenda, answered by
    * mail as any other.

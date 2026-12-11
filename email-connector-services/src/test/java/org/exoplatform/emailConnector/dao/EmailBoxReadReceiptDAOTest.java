@@ -171,7 +171,7 @@ class EmailBoxReadReceiptDAOTest {
     assertEquals(ReadReceiptState.IGNORED, emailBoxDAO.findById(ignoredId).orElseThrow().getReadReceiptState());
   }
 
-  /** The light sync view carries the request and its answer, in the last two columns. */
+  /** The light sync view carries the request and its answer, in view[9] and view[10]. */
   @Test
   void theSyncViewCarriesTheRequestAndItsAnswer() {
     EmailBoxEntity answered = requesting(MailFolder.INBOX, 1L, USER);
@@ -181,7 +181,7 @@ class EmailBoxReadReceiptDAOTest {
     entityManager.clear();
 
     Object[] view = emailBoxDAO.findSyncViewByUserIdAndFolder(USER, MailFolder.INBOX).get(0);
-    assertEquals(11, view.length);
+    assertEquals(12, view.length);
     assertEquals(Boolean.TRUE, view[9]);
     assertEquals(ReadReceiptState.SENT, view[10]);
   }
