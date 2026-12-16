@@ -8170,8 +8170,9 @@ public class EmailBoxService {
    * The same conversation id spelled the other way: {@code <id@host>} bare, and a bare
    * {@code id@host} wrapped. Null when there is no other spelling to try.
    * <p>
-   * A thread id IS a {@code Message-ID}, and RFC 5322 spells a Message-ID inside angle
-   * brackets — which is how it is stored, and so how it must be queried. The reason the
+   * A thread id IS a {@code Message-ID}, or a digest of one too long for its column
+   * ({@link EmailThreadingUtils#toThreadId}), and RFC 5322 spells a Message-ID inside
+   * angle brackets — which is how both are stored, and so how they must be queried. The reason the
    * bracketless spelling has to resolve too is not tolerance for malformed input: the
    * id reaches the AI thread actions through prompt text that the chat drawer renders as
    * HTML, where {@code <a27866e4-...@host>} is indistinguishable from a tag and is eaten
@@ -16366,8 +16367,9 @@ public class EmailBoxService {
    * that the sync drains prefetch slices newest-first, in completion order). When
    * neither direction (nor a shared Thread-Index root) finds anything, the message
    * starts its own thread keyed by its Message-ID (synthesized when the sender
-   * omitted one). A message that lands between several distinct threads collapses
-   * them into the oldest — the canonical thread id — so the conversation stays whole.
+   * omitted one, digested when too long for THREAD_ID). A message that lands between
+   * several distinct threads collapses them into the oldest — the canonical thread id —
+   * so the conversation stays whole.
    *
    * @param username the mailbox owner
    * @param mailHeaderId the message's own Message-ID, may be null
@@ -16407,7 +16409,7 @@ public class EmailBoxService {
       siblingThreadIds.addAll(emailBoxStorage.getThreadIdsReferencingMessageId(username, ownMessageId));
     }
     if (siblingThreadIds.isEmpty()) {
-      return ownMessageId;
+      return EmailThreadingUtils.toThreadId(ownMessageId);
     }
     if (siblingThreadIds.size() == 1) {
       return siblingThreadIds.iterator().next();
