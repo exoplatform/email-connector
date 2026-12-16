@@ -17,6 +17,7 @@
 package org.exoplatform.emailConnector.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -114,5 +115,24 @@ public class EmailThreadingUtilsTest {
       other[i] = (byte) (i * 3 + 1);
     }
     assertTrue(!root.equals(EmailThreadingUtils.extractThreadIndexRoot(Base64.getEncoder().encodeToString(other))));
+  }
+
+  @Test
+  void toThreadIdKeepsAMessageIdThatFitsTheColumn() {
+    String longestFitting = "<" + "a".repeat(248) + "@host>";
+    assertEquals(255, longestFitting.length());
+    assertEquals(longestFitting, EmailThreadingUtils.toThreadId(longestFitting));
+  }
+
+  @Test
+  void toThreadIdDigestsALongerMessageIdIntoAStableDistinctId() {
+    String tooLong = "<" + "a".repeat(249) + "@host>";
+    assertEquals(256, tooLong.length());
+    String threadId = EmailThreadingUtils.toThreadId(tooLong);
+    assertTrue(threadId.length() <= 255);
+    assertEquals(List.of(threadId), EmailThreadingUtils.parseMessageIds(threadId));
+    assertEquals(threadId, EmailThreadingUtils.toThreadId(tooLong));
+    // Same first 255 characters, another message: a truncation would join the two.
+    assertNotEquals(EmailThreadingUtils.toThreadId(tooLong + "1"), EmailThreadingUtils.toThreadId(tooLong + "2"));
   }
 }
