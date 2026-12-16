@@ -92,7 +92,8 @@ public class EmailBoxEntity {
   private List<EmailAttachmentEntity> attachments;
 
   // The conversation this message belongs to: the earliest-known Message-ID of the
-  // thread. Persisted (not derived) so a thread survives the eviction of its root.
+  // thread, or a digest of it when too long (EmailThreadingUtils#toThreadId).
+  // Persisted (not derived) so a thread survives the eviction of its root.
   @Column(name = "THREAD_ID")
   private String                      threadId;
 
