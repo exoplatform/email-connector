@@ -233,7 +233,8 @@ public class EmailThreadingUtils {
    * message keeps its full Message-ID, which is what its replies are matched on.
    *
    * @param messageId the Message-ID of the conversation's first message, not null
-   * @return an angle-bracketed id that fits the THREAD_ID columns
+   * @return the Message-ID as given when it fits the THREAD_ID columns, else an
+   *         angle-bracketed digest of it
    */
   public static String toThreadId(String messageId) {
     if (messageId.length() <= THREAD_ID_MAX_LENGTH) {
