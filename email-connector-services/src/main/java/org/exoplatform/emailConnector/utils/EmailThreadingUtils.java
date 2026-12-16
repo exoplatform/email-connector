@@ -16,8 +16,12 @@
  */
 package org.exoplatform.emailConnector.utils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -38,8 +42,13 @@ import org.exoplatform.emailConnector.model.Email;
 public class EmailThreadingUtils {
 
   // The domain part of every Message-ID synthesizeMessageId mints, closing bracket
-  // included: a local placeholder that never left this add-on.
+  // included: a local placeholder that never left this add-on. It also ends the thread
+  // ids toThreadId digests, which are never read as Message-IDs.
   private static final String  SYNTHESIZED_MESSAGE_ID_SUFFIX = "@email-connector.local>";
+
+  // The width of THREAD_ID in EMAIL_BOX and EMAIL_THREAD_AI_SUMMARY: a Message-ID's full
+  // 998 characters would not fit the (USER_ID, THREAD_ID) index key on MySQL.
+  private static final int     THREAD_ID_MAX_LENGTH          = 255;
 
   // A message id is an angle-bracketed token, e.g. <abc.123@host>. Headers may carry
   // several, whitespace- or comma-separated; anything outside the brackets is ignored.
@@ -215,6 +224,28 @@ public class EmailThreadingUtils {
    */
   public static String synthesizeMessageId(long mailRemoteId, String userId) {
     return "<" + mailRemoteId + "." + userId + SYNTHESIZED_MESSAGE_ID_SUFFIX;
+  }
+
+  /**
+   * The id of the conversation a message starts: its Message-ID, or, when that is longer
+   * than the THREAD_ID columns hold, a digest of it. The digest is stable, so the same
+   * message always starts the same conversation. It names the conversation only: the
+   * message keeps its full Message-ID, which is what its replies are matched on.
+   *
+   * @param messageId the Message-ID of the conversation's first message, not null
+   * @return an angle-bracketed id that fits the THREAD_ID columns
+   */
+  public static String toThreadId(String messageId) {
+    if (messageId.length() <= THREAD_ID_MAX_LENGTH) {
+      return messageId;
+    }
+    try {
+      byte[] digest = MessageDigest.getInstance("SHA-256").digest(messageId.getBytes(StandardCharsets.UTF_8));
+      return "<" + HexFormat.of().formatHex(digest) + SYNTHESIZED_MESSAGE_ID_SUFFIX;
+    } catch (NoSuchAlgorithmException e) {
+      // Every Java platform must provide SHA-256.
+      throw new IllegalStateException("SHA-256 is not available", e);
+    }
   }
 
   /**
