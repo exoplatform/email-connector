@@ -292,7 +292,8 @@ public class EmailConnectorUtils {
         content = getHtmlFromMimeMultipart(messageUid, (MimeMultipart) message.getContent(), null, fetchedParts);
       }
     } catch (Exception e) {
-      LOG.warn("Error extracting content from message: Subject={}", message.getSubject(), e);
+      // Reads nothing from the message: its envelope may be what the server cannot return.
+      LOG.warn("Error extracting content from message with UID {}", messageUid, e);
     }
     String bodyText = content.getBody() != null ? content.getBody().trim() : "";
     content.setBody(bodyText);
