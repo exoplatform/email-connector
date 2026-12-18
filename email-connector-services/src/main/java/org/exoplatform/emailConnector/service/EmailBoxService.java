@@ -16175,6 +16175,7 @@ public class EmailBoxService {
       } catch (Exception e) {
         // Reads nothing from the message: one whose envelope the server cannot return
         // would throw again here and stop the folder's whole sync. -1 is an unknown UID.
+        // The skipped message is tried again only once its folder changes (EXO-97708).
         LOG.warn("Error when storing email with UID {} in folder {} for user {}", messageUid, folderKey, username, e);
       }
     }
