@@ -18731,6 +18731,52 @@ public class EmailBoxServiceTest {
   }
 
   /**
+   * A message whose envelope the server cannot return is skipped: the warning written
+   * for it reads nothing from it, so the next message of the window is still cached
+   * and the folder's sync does not fail (EXO-97859). Killed by a warning that reads the
+   * message's subject again.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aMessageWhoseEnvelopeCannotBeLoadedIsSkippedAndTheNextOneIsCached() throws Exception {
+    Message unreadable = mock(Message.class, invocation -> {
+      if (Arrays.asList(invocation.getMethod().getExceptionTypes()).contains(MessagingException.class)) {
+        throw new MessagingException("Failed to load IMAP envelope");
+      }
+      return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+    });
+    MimeMessage readable = new MimeMessage(Session.getInstance(new Properties()));
+    readable.setSubject("hello");
+    readable.setText("hello");
+    readable.saveChanges();
+    UIDFolder uidFolder = mock(UIDFolder.class);
+    when(uidFolder.getUID(unreadable)).thenReturn(4L);
+    when(uidFolder.getUID(readable)).thenReturn(5L);
+    java.lang.reflect.Method createEmails = null;
+    for (java.lang.reflect.Method method : EmailBoxService.class.getDeclaredMethods()) {
+      if (method.getName().equals("createEmails")) {
+        createEmails = method;
+      }
+    }
+    assertNotNull(createEmails);
+    createEmails.setAccessible(true);
+    java.lang.reflect.Method createEmailsMethod = createEmails;
+    Object cachedUids = assertDoesNotThrow(() -> createEmailsMethod.invoke(emailBoxService,
+                                                                            uidFolder,
+                                                                            new Message[] { unreadable, readable },
+                                                                            TEST_USER,
+                                                                            MailFolder.INBOX,
+                                                                            Map.of(5L, new EmailContent("hello")),
+                                                                            new HashMap<Long, Email>(),
+                                                                            null));
+    assertEquals(List.of(5L), cachedUids);
+    ArgumentCaptor<Email> cached = ArgumentCaptor.forClass(Email.class);
+    verify(emailBoxStorage).createEmail(cached.capture());
+    assertEquals(Long.valueOf(5L), cached.getValue().getMailRemoteId());
+  }
+
+  /**
    * A new message of the sync window is cached with its request, and one already
    * cached has its pending request marked answered when the server says $MDNSent --
    * only when pending, so a mirrored row costs nothing on the next sync.
