@@ -16,6 +16,7 @@
  */
 package org.exoplatform.emailConnector.utils;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,11 +26,13 @@ import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Properties;
 
 import jakarta.mail.Address;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeBodyPart;
@@ -38,6 +41,7 @@ import jakarta.mail.internet.MimeMultipart;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.exoplatform.emailConnector.model.EmailContent;
@@ -46,6 +50,25 @@ import lombok.SneakyThrows;
 
 @ExtendWith(MockitoExtension.class)
 public class EmailConnectorUtilsTest {
+
+  /**
+   * A message whose envelope the server cannot return gets an empty content: the
+   * warning written for it reads nothing from it, so the method keeps its "never
+   * throws, never null" contract (EXO-97859). Killed by a warning that reads the
+   * message's subject again.
+   */
+  @Test
+  @SneakyThrows
+  public void getMessageContentOfAMessageWhoseEnvelopeCannotBeLoaded() {
+    Message unreadable = mock(Message.class, invocation -> {
+      if (Arrays.asList(invocation.getMethod().getExceptionTypes()).contains(MessagingException.class)) {
+        throw new MessagingException("Failed to load IMAP envelope");
+      }
+      return Answers.RETURNS_DEFAULTS.answer(invocation);
+    });
+    EmailContent content = assertDoesNotThrow(() -> EmailConnectorUtils.getMessageContent(4L, unreadable));
+    assertEquals("", content.getBody());
+  }
 
   @Test
   @SneakyThrows

@@ -16068,8 +16068,9 @@ public class EmailBoxService {
                             MimePartStats fetchedParts) throws MessagingException, IllegalAccessException {
     List<Long> newEmailIds = new ArrayList<>();
     for (Message message : serverMessages) {
+      long messageUid = -1L;
       try {
-        long messageUid = uidFolder.getUID(message);
+        messageUid = uidFolder.getUID(message);
         if (!knownEmailsByUid.containsKey(messageUid)) {
           EmailContent emailContent = prefetchedContents.get(messageUid);
           if (emailContent == null) {
@@ -16172,7 +16173,11 @@ public class EmailBoxService {
 
         }
       } catch (Exception e) {
-        LOG.warn("Error when storing email with subject {} for user {}", message.getSubject(), username, e);
+        // Reads nothing from the message: one whose envelope the server cannot return
+        // would throw again here and stop the folder's whole sync. -1 is an unknown UID.
+        // Where the folder sync can be skipped (CONDSTORE), the skipped message waits for
+        // the folder's next change, and is not retried once it leaves the window (EXO-97708).
+        LOG.warn("Error when storing email with UID {} in folder {} for user {}", messageUid, folderKey, username, e);
       }
     }
     return newEmailIds;
