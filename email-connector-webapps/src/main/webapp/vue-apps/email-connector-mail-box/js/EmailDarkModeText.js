@@ -38,8 +38,14 @@ const LIGHT_TEXT_BELOW = 0.179;
 /** The text colour of the light version, where the frame leaves uncoloured text black. */
 const LIGHT_VERSION_TEXT = 'rgb(0, 0, 0)';
 
-/** The link colour of the light version, from the reader's base style. */
-const LIGHT_VERSION_LINK = 'rgb(26, 115, 232)';
+/** The link colour of the light version: the reader's base style uses it too. */
+export const LIGHT_VERSION_LINK = 'rgb(26, 115, 232)';
+
+/** The dark theme's text colour in the frame: its style and the adjustment both use it. */
+export const THEME_TEXT_COLOR = 'var(--allPagesBaseTextColor, #E6E9EB)';
+
+/** The dark theme's link colour in the frame: its style and the adjustment both use it. */
+export const THEME_LINK_COLOR = 'var(--allPagesPrimaryTextColor, #1a73e8)';
 
 /** Below this saturation a colour is a grey, and the theme's text colour replaces it. */
 const GREY_SATURATION = 0.15;

@@ -51,7 +51,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <script>
 import { HISTORY_ID, TOGGLE_ID, TOGGLE_OPEN_CLASS, foldPlainTextQuotedHistory, foldQuotedHistory } from '../../js/EmailQuotedHistoryFold.js';
 import { sanitizeMailBody } from '../../js/EmailBodySanitizer.js';
-import { DEFAULT_DARK_BACKGROUND, adaptTextToDarkBackground, parseColor } from '../../js/EmailDarkModeText.js';
+import { DEFAULT_DARK_BACKGROUND, LIGHT_VERSION_LINK, THEME_LINK_COLOR, THEME_TEXT_COLOR, adaptTextToDarkBackground, parseColor } from '../../js/EmailDarkModeText.js';
 
 /**
  * Tags that open a line box of their own. One of them anywhere in an HTML body means
@@ -212,7 +212,8 @@ export default {
      * The frame's theme, only for the dark version (light keeps the frame as it was): its
      * color-scheme and the page's colour properties copied into its head. The sender's background is never set here, so a
      * received mail keeps its own; only the text the sender left uncoloured, and the
-     * links, follow the version.
+     * links, follow the version here. The sender's own text colours are adapted at load,
+     * where they would not read (`EmailDarkModeText.js`).
      *
      * @returns {string} the frame's theme style
      */
@@ -223,8 +224,8 @@ export default {
       const properties = Object.entries(this.themeProperties).map(([name, value]) => `${name}: ${value};`).join(' ');
       return `
         :root { color-scheme: dark; ${properties} }
-        body { color: var(--allPagesBaseTextColor, #E6E9EB); }
-        a, .ec-quoted-toggle { color: var(--allPagesPrimaryTextColor, #1a73e8); }
+        body { color: ${THEME_TEXT_COLOR}; }
+        a, .ec-quoted-toggle { color: ${THEME_LINK_COLOR}; }
       `;
     },
     /**
@@ -270,12 +271,12 @@ export default {
         table { border-collapse: collapse; }
         td, th { word-break: break-word; }
         p, div { margin:0; }
-        a { color:#1a73e8; text-decoration:none; word-break: break-word; }
+        a { color:${LIGHT_VERSION_LINK}; text-decoration:none; word-break: break-word; }
         .ec-quoted-toggle {
           display: inline-block;
           margin: 8px 0;
           line-height: 1.4;
-          color: #1a73e8;
+          color: ${LIGHT_VERSION_LINK};
           cursor: pointer;
           user-select: none;
           font-size: 14px;
@@ -495,7 +496,7 @@ export default {
       this.wireAnchorLinks(doc);
       if (this.displayVersion === 'dark') {
         // Before the frame is shown, so a black text never flashes on the dark background.
-        adaptTextToDarkBackground(doc, this.readerBackground, 'var(--allPagesBaseTextColor, #E6E9EB)', 'var(--allPagesPrimaryTextColor, #1a73e8)');
+        adaptTextToDarkBackground(doc, this.readerBackground, THEME_TEXT_COLOR, THEME_LINK_COLOR);
       }
       this.recalculateIframeHeight();
       this.iframeVisible = true;
