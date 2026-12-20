@@ -287,7 +287,7 @@ function replacementFor(color, behind, theme) {
  * <p>
  * The colour is written as an important inline style, so that it wins over the sender's
  * style sheets and inline styles alike. A link the sender did not colour keeps the
- * theme's link colour on a dark background, which the theme chose for it.
+ * theme's link colour on the reader's own background, which the theme chose for it.
  *
  * @param {Document} doc the frame's loaded document
  * @param {{r: number, g: number, b: number}} readerBackground the reader's background,
@@ -315,7 +315,8 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor,
     const color = parseColor(style.color);
     const behind = color && color.a > 0 && backgroundBehind(element, view, background);
     const isThemeLink = style.color === linkColor && !!element.closest('a, .ec-quoted-toggle');
-    if (!behind || (isThemeLink && luminance(behind) < LIGHT_TEXT_BELOW)
+    const onReaderBackground = behind && ['r', 'g', 'b'].every(channel => behind[channel] === background[channel]);
+    if (!behind || (isThemeLink && onReaderBackground)
         || contrast(blend(color, behind), behind) >= MIN_CONTRAST) {
       return;
     }
