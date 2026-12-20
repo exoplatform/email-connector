@@ -38,6 +38,9 @@ const LIGHT_TEXT_BELOW = 0.179;
 /** The text colour of the light version, where the frame leaves uncoloured text black. */
 const LIGHT_VERSION_TEXT = 'rgb(0, 0, 0)';
 
+/** The link colour of the light version, from the reader's base style. */
+const LIGHT_VERSION_LINK = 'rgb(26, 115, 232)';
+
 /** Below this saturation a colour is a grey, and the theme's text colour replaces it. */
 const GREY_SATURATION = 0.15;
 
@@ -249,13 +252,15 @@ function resolvedColor(doc, cssColor) {
  * <p>
  * On a dark background, a too dark text becomes light: a grey one takes the theme's
  * text colour, a coloured one keeps its hue. On a light background the sender painted,
- * only the theme's own text colour is replaced, by the black the light version shows:
- * the sender's colours there are the ones the light version shows too.
+ * only the colours the dark theme set are replaced, by the light version's own: black
+ * for a text, its blue for a link. The sender's colours there are the ones the light
+ * version shows too.
  *
  * @param {{r: number, g: number, b: number, a: number}} color the text's colour
  * @param {{r: number, g: number, b: number}} behind the background it sits on
- * @param {{themeText: string, themeTextRgb: {r: number, g: number, b: number}, isThemeText: boolean}} theme
- *          the theme's text colour, as CSS and as read, and whether the text has it
+ * @param {{themeText: string, themeTextRgb: {r: number, g: number, b: number}, isThemeText: boolean, isThemeLink: boolean}} theme
+ *          the theme's text colour, as CSS and as read, and whether the text has the
+ *          theme's text or link colour
  * @returns {string|null} the colour to write, or null to keep the sender's
  */
 function replacementFor(color, behind, theme) {
@@ -266,9 +271,9 @@ function replacementFor(color, behind, theme) {
     const grey = toHsl(color).s < GREY_SATURATION;
     css = grey ? theme.themeText : lightenedColor(color, behind);
     rgb = grey ? theme.themeTextRgb : parseColor(css);
-  } else if (theme.isThemeText) {
-    css = LIGHT_VERSION_TEXT;
-    rgb = parseColor(LIGHT_VERSION_TEXT);
+  } else if (theme.isThemeText || theme.isThemeLink) {
+    css = theme.isThemeLink ? LIGHT_VERSION_LINK : LIGHT_VERSION_TEXT;
+    rgb = parseColor(css);
   } else {
     return null;
   }
@@ -282,7 +287,7 @@ function replacementFor(color, behind, theme) {
  * <p>
  * The colour is written as an important inline style, so that it wins over the sender's
  * style sheets and inline styles alike. A link the sender did not colour keeps the
- * theme's link colour, which the theme chose for this background.
+ * theme's link colour on a dark background, which the theme chose for it.
  *
  * @param {Document} doc the frame's loaded document
  * @param {{r: number, g: number, b: number}} readerBackground the reader's background,
@@ -307,18 +312,18 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor,
   const changes = [];
   elements.forEach(element => {
     const style = view.getComputedStyle(element);
-    if (style.color === linkColor && element.closest('a, .ec-quoted-toggle')) {
-      return;
-    }
     const color = parseColor(style.color);
     const behind = color && color.a > 0 && backgroundBehind(element, view, background);
-    if (!behind || contrast(blend(color, behind), behind) >= MIN_CONTRAST) {
+    const isThemeLink = style.color === linkColor && !!element.closest('a, .ec-quoted-toggle');
+    if (!behind || (isThemeLink && luminance(behind) < LIGHT_TEXT_BELOW)
+        || contrast(blend(color, behind), behind) >= MIN_CONTRAST) {
       return;
     }
     const replacement = replacementFor(color, behind, {
       themeText: themeTextColor,
       themeTextRgb,
       isThemeText: style.color === textColor,
+      isThemeLink,
     });
     if (replacement) {
       changes.push([element, replacement]);
