@@ -29,6 +29,15 @@ export const MIN_CONTRAST = 4.5;
 /** The background assumed when the reader's own cannot be read. */
 export const DEFAULT_DARK_BACKGROUND = { r: 30, g: 30, b: 30 };
 
+/**
+ * Below this background luminance a light text reads better than a dark one: black and
+ * white have the same WCAG contrast on a luminance of about 0.179.
+ */
+const LIGHT_TEXT_BELOW = 0.179;
+
+/** The text colour of the light version, where the frame leaves uncoloured text black. */
+const LIGHT_VERSION_TEXT = 'rgb(0, 0, 0)';
+
 /** Below this saturation a colour is a grey, and the theme's text colour replaces it. */
 const GREY_SATURATION = 0.15;
 
@@ -217,15 +226,17 @@ export function backgroundBehind(element, view, readerBackground) {
 }
 
 /**
- * The colour the reader's own style sheets give to a link, which the dark version sets
- * from the theme: read from a probe link, put in the body and taken out at once.
+ * Resolve a CSS colour in the frame, out of the reach of the sender's style sheets: an
+ * important inline colour on a probe that no sender selector targets by its tag.
  *
  * @param {Document} doc the frame's document
- * @returns {string} the computed colour of a link the sender did not colour
+ * @param {string} cssColor the colour, such as `var(--allPagesBaseTextColor, #E6E9EB)`
+ * @returns {string} its computed value, as getComputedStyle gives it
  */
-function themeLinkColor(doc) {
-  const probe = doc.createElement('a');
-  probe.style.display = 'none';
+function resolvedColor(doc, cssColor) {
+  const probe = doc.createElement('span');
+  probe.style.setProperty('display', 'none', 'important');
+  probe.style.setProperty('color', cssColor, 'important');
   doc.body.appendChild(probe);
   const color = doc.defaultView.getComputedStyle(probe).color;
   probe.remove();
@@ -233,11 +244,42 @@ function themeLinkColor(doc) {
 }
 
 /**
- * Give a light colour to every text of the mail that is too dark to read on the
- * background it sits on, in the dark version. A text that reads already is left as
- * the sender wrote it, and so is a text over a picture.
+ * The colour that replaces a text unreadable on its background, or null when no
+ * replacement reads better than the sender's colour.
  * <p>
- * A grey or black text takes the theme's own text colour; a coloured one keeps its hue.
+ * On a dark background, a too dark text becomes light: a grey one takes the theme's
+ * text colour, a coloured one keeps its hue. On a light background the sender painted,
+ * only the theme's own text colour is replaced, by the black the light version shows:
+ * the sender's colours there are the ones the light version shows too.
+ *
+ * @param {{r: number, g: number, b: number, a: number}} color the text's colour
+ * @param {{r: number, g: number, b: number}} behind the background it sits on
+ * @param {{themeText: string, themeTextRgb: {r: number, g: number, b: number}, isThemeText: boolean}} theme
+ *          the theme's text colour, as CSS and as read, and whether the text has it
+ * @returns {string|null} the colour to write, or null to keep the sender's
+ */
+function replacementFor(color, behind, theme) {
+  const before = contrast(blend(color, behind), behind);
+  let css;
+  let rgb;
+  if (luminance(behind) < LIGHT_TEXT_BELOW) {
+    const grey = toHsl(color).s < GREY_SATURATION;
+    css = grey ? theme.themeText : lightenedColor(color, behind);
+    rgb = grey ? theme.themeTextRgb : parseColor(css);
+  } else if (theme.isThemeText) {
+    css = LIGHT_VERSION_TEXT;
+    rgb = parseColor(LIGHT_VERSION_TEXT);
+  } else {
+    return null;
+  }
+  return rgb && contrast(rgb, behind) > before ? css : null;
+}
+
+/**
+ * Give a readable colour to every text of the mail that the dark version left
+ * unreadable on the background it sits on. A text that reads already is left as the
+ * sender wrote it, and so is a text over a picture or one the sender made transparent.
+ * <p>
  * The colour is written as an important inline style, so that it wins over the sender's
  * style sheets and inline styles alike. A link the sender did not colour keeps the
  * theme's link colour, which the theme chose for this background.
@@ -246,9 +288,10 @@ function themeLinkColor(doc) {
  * @param {{r: number, g: number, b: number}} readerBackground the reader's background,
  *          seen through the frame wherever the mail paints none
  * @param {string} themeTextColor the CSS colour of the theme's text
+ * @param {string} themeLinkColor the CSS colour of the theme's links
  * @returns {number} how many elements had their colour changed
  */
-export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor) {
+export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor, themeLinkColor) {
   const view = doc && doc.defaultView;
   if (!view || !doc.body) {
     return 0;
@@ -258,7 +301,9 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor)
     .filter(element => !NO_TEXT_TAGS.includes(element.localName) && hasOwnText(element));
   // Every decision is read first and written after, so a colour written on a parent
   // never shows through as the inherited colour of a child still to be read.
-  const linkColor = themeLinkColor(doc);
+  const linkColor = resolvedColor(doc, themeLinkColor);
+  const textColor = resolvedColor(doc, themeTextColor);
+  const themeTextRgb = parseColor(textColor);
   const changes = [];
   elements.forEach(element => {
     const style = view.getComputedStyle(element);
@@ -266,18 +311,18 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor)
       return;
     }
     const color = parseColor(style.color);
-    const behind = color && backgroundBehind(element, view, background);
-    if (!behind) {
+    const behind = color && color.a > 0 && backgroundBehind(element, view, background);
+    if (!behind || contrast(blend(color, behind), behind) >= MIN_CONTRAST) {
       return;
     }
-    const seen = blend(color, behind);
-    if (contrast(seen, behind) >= MIN_CONTRAST || luminance(behind) > 0.4) {
-      // Readable already, or on a light background the sender painted: either way,
-      // the sender's own colours are the right ones.
-      return;
+    const replacement = replacementFor(color, behind, {
+      themeText: themeTextColor,
+      themeTextRgb,
+      isThemeText: style.color === textColor,
+    });
+    if (replacement) {
+      changes.push([element, replacement]);
     }
-    const replacement = toHsl(color).s < GREY_SATURATION ? themeTextColor : lightenedColor(color, behind);
-    changes.push([element, replacement]);
   });
   changes.forEach(([element, replacement]) => {
     element.style.setProperty('color', replacement, 'important');

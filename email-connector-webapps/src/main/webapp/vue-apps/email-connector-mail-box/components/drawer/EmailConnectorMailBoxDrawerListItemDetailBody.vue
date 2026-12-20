@@ -495,7 +495,7 @@ export default {
       this.wireAnchorLinks(doc);
       if (this.displayVersion === 'dark') {
         // Before the frame is shown, so a black text never flashes on the dark background.
-        adaptTextToDarkBackground(doc, this.readerBackground, 'var(--allPagesBaseTextColor, #E6E9EB)');
+        adaptTextToDarkBackground(doc, this.readerBackground, 'var(--allPagesBaseTextColor, #E6E9EB)', 'var(--allPagesPrimaryTextColor, #1a73e8)');
       }
       this.recalculateIframeHeight();
       this.iframeVisible = true;
