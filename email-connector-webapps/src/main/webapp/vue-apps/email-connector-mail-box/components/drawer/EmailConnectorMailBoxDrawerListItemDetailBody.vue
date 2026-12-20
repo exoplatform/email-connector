@@ -51,6 +51,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <script>
 import { HISTORY_ID, TOGGLE_ID, TOGGLE_OPEN_CLASS, foldPlainTextQuotedHistory, foldQuotedHistory } from '../../js/EmailQuotedHistoryFold.js';
 import { sanitizeMailBody } from '../../js/EmailBodySanitizer.js';
+import { DEFAULT_DARK_BACKGROUND, adaptTextToDarkBackground, parseColor } from '../../js/EmailDarkModeText.js';
 
 /**
  * Tags that open a line box of their own. One of them anywhere in an HTML body means
@@ -97,6 +98,7 @@ export default {
       resizeObserver: null,
       displayVersion: 'light',
       themeProperties: {},
+      readerBackground: DEFAULT_DARK_BACKGROUND,
     };
   },
   props: {
@@ -188,6 +190,23 @@ export default {
         }
       });
       this.themeProperties = this.displayVersion === 'dark' ? properties : {};
+      this.readerBackground = this.displayVersion === 'dark' ? this.pageBackground() : DEFAULT_DARK_BACKGROUND;
+    },
+    /**
+     * The colour the page paints behind the reader, which shows through the frame
+     * wherever the mail paints no background of its own: the background of the nearest
+     * element around the reader that paints an opaque one.
+     *
+     * @returns {{r: number, g: number, b: number}} the reader's background
+     */
+    pageBackground() {
+      for (let element = this.$el?.nodeType === 1 ? this.$el : null; element; element = element.parentElement) {
+        const color = parseColor(window.getComputedStyle(element).backgroundColor);
+        if (color && color.a >= 1) {
+          return color;
+        }
+      }
+      return DEFAULT_DARK_BACKGROUND;
     },
     /**
      * The frame's theme, only for the dark version (light keeps the frame as it was): its
@@ -474,6 +493,10 @@ export default {
       this.keepReferrerPrivate(doc);
       this.wireQuotedHistoryToggle();
       this.wireAnchorLinks(doc);
+      if (this.displayVersion === 'dark') {
+        // Before the frame is shown, so a black text never flashes on the dark background.
+        adaptTextToDarkBackground(doc, this.readerBackground, 'var(--allPagesBaseTextColor, #E6E9EB)', 'var(--allPagesPrimaryTextColor, #1a73e8)');
+      }
       this.recalculateIframeHeight();
       this.iframeVisible = true;
 
