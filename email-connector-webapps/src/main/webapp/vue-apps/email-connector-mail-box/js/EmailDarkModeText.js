@@ -15,16 +15,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// EXO-97826 — in the dark version, a received mail is shown on the reader's dark
-// background, and the frame's theme makes the text the sender left uncoloured light.
-// Many clients (Outlook first) colour every line themselves, black or "windowtext",
-// and that text stayed black on the dark background. Here, once the mail is loaded,
-// each piece of text is compared with the background it really sits on: when the two
-// are too close to read, the text gets a light colour; when they read well already
-// (the sender's own white table, a light text), nothing changes.
+// EXO-97826: in the dark version, recolour sender text that is unreadable on the background
+// it actually sits on; text that already reads is kept.
 
 /** The contrast, as WCAG measures it, under which a text is taken as unreadable. */
-export const MIN_CONTRAST = 4.5;
+const MIN_CONTRAST = 4.5;
 
 /** The background assumed when the reader's own cannot be read. */
 export const DEFAULT_DARK_BACKGROUND = { r: 30, g: 30, b: 30 };
@@ -53,9 +48,6 @@ const GREY_SATURATION = 0.15;
 /** Elements whose text is not shown: a style sheet the sender left in the body. */
 const NO_TEXT_TAGS = ['style', 'script', 'template', 'title'];
 
-/** The attribute that marks an element whose colour this module changed. */
-export const ADAPTED_ATTRIBUTE = 'data-ec-dark-text';
-
 /**
  * Read a computed colour, as getComputedStyle gives it.
  *
@@ -81,7 +73,7 @@ export function parseColor(value) {
  * @param {{r: number, g: number, b: number}} color the colour
  * @returns {number} from 0 (black) to 1 (white)
  */
-export function luminance({ r, g, b }) {
+function luminance({ r, g, b }) {
   const [lr, lg, lb] = [r, g, b].map(channel => {
     const c = channel / 255;
     return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -96,7 +88,7 @@ export function luminance({ r, g, b }) {
  * @param {{r: number, g: number, b: number}} second the other colour
  * @returns {number} from 1 (the same luminance) to 21 (black on white)
  */
-export function contrast(first, second) {
+function contrast(first, second) {
   const [light, dark] = [luminance(first), luminance(second)].sort((x, y) => y - x);
   return (light + 0.05) / (dark + 0.05);
 }
@@ -180,7 +172,7 @@ function toRgb({ h, s, l }) {
  * @param {{r: number, g: number, b: number}} background the background it sits on
  * @returns {string} the colour to write, as `rgb(...)`
  */
-export function lightenedColor(color, background) {
+function lightenedColor(color, background) {
   const hsl = toHsl(color);
   let l = Math.max(1 - hsl.l, 0.6);
   let candidate = toRgb({ ...hsl, l });
@@ -212,7 +204,7 @@ function hasOwnText(element) {
  * @returns {{r: number, g: number, b: number}|null} the colour seen behind the text,
  *          or null when a picture is part of it, which no colour can stand for
  */
-export function backgroundBehind(element, view, readerBackground) {
+function backgroundBehind(element, view, readerBackground) {
   const layers = [];
   for (let current = element; current && current.nodeType === 1; current = current.parentElement) {
     const style = view.getComputedStyle(current);
@@ -338,7 +330,6 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor,
   });
   changes.forEach(([element, replacement]) => {
     element.style.setProperty('color', replacement, 'important');
-    element.setAttribute(ADAPTED_ATTRIBUTE, '');
   });
   return changes.length;
 }
