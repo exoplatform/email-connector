@@ -241,7 +241,8 @@ function canvasBehind(doc, view, readerBackground) {
  * @param {{r: number, g: number, b: number}} canvas the frame's canvas
  * @param {Map<Element, object>} known the results already computed for this mail
  * @returns {{r: number, g: number, b: number}|null} the colour seen behind the text,
- *          or null when a picture is part of it, which no colour can stand for
+ *          or null when a picture, or a colour in a form this module does not read, is
+ *          part of it, which no colour it knows can stand for
  */
 function backgroundBehind(element, view, canvas, known) {
   if (!element || element.nodeType !== 1) {
@@ -251,17 +252,15 @@ function backgroundBehind(element, view, canvas, known) {
     return known.get(element);
   }
   const style = view.getComputedStyle(element);
+  const color = parseColor(style.backgroundColor);
   let seen;
-  if (style.backgroundImage && style.backgroundImage !== 'none') {
+  if (!color || (style.backgroundImage && style.backgroundImage !== 'none')) {
     seen = null;
+  } else if (color.a >= 1) {
+    seen = { r: color.r, g: color.g, b: color.b };
   } else {
-    const color = parseColor(style.backgroundColor);
-    if (color && color.a >= 1) {
-      seen = { r: color.r, g: color.g, b: color.b };
-    } else {
-      const beneath = backgroundBehind(element.parentElement, view, canvas, known);
-      seen = beneath && color && color.a > 0 ? blend(color, beneath) : beneath;
-    }
+    const beneath = backgroundBehind(element.parentElement, view, canvas, known);
+    seen = beneath && color.a > 0 ? blend(color, beneath) : beneath;
   }
   known.set(element, seen);
   return seen;
