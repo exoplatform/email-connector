@@ -49,7 +49,9 @@ const GREY_SATURATION = 0.15;
 const NO_TEXT_TAGS = ['style', 'script', 'template', 'title'];
 
 /**
- * Read a computed colour, as getComputedStyle gives it.
+ * Read a computed colour, as getComputedStyle gives it. A text whose colour computes to
+ * another form (`oklch()`, `lab()`, `color()`) is left as it is, and so is a text painted
+ * by `-webkit-text-fill-color`, which this module does not read.
  *
  * @param {string} value a colour such as `rgb(0, 0, 0)` or `rgba(0, 0, 0, 0.5)`
  * @returns {{r: number, g: number, b: number, a: number}|null} its channels, or null
@@ -165,8 +167,9 @@ function toRgb({ h, s, l }) {
 
 /**
  * The light colour that replaces a coloured text too dark for its background: the same
- * hue, its lightness mirrored, then raised until it reads on the background. A dark
- * blue becomes a light blue, a dark red a light red, so the sender's emphasis survives.
+ * hue, its lightness mirrored, then raised until it reads on the background or reaches
+ * 0.95. A dark blue becomes a light blue, a dark red a light red, so the sender's
+ * emphasis survives.
  *
  * @param {{r: number, g: number, b: number}} color the sender's colour
  * @param {{r: number, g: number, b: number}} background the background it sits on
@@ -194,35 +197,73 @@ function hasOwnText(element) {
 }
 
 /**
+ * Whether an element's used colour scheme is dark.
+ *
+ * @param {Element} element the element
+ * @param {Window} view the window it is rendered in
+ * @returns {boolean} true when it resolves to dark
+ */
+function usesDarkScheme(element, view) {
+  const scheme = (view.getComputedStyle(element).colorScheme || '').split(/\s+/);
+  return scheme.includes('dark')
+    && (!scheme.includes('light') || view.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+/**
+ * The colour seen through the mail wherever it paints no background. The browser paints
+ * the frame's canvas opaque, in its `Canvas` colour, when the mail's used colour scheme
+ * differs from the frame element's (the mail's style sheet may override the reader's
+ * `color-scheme: dark`); otherwise the reader's background shows through.
+ *
+ * @param {Document} doc the frame's document
+ * @param {Window} view the frame's window
+ * @param {{r: number, g: number, b: number}} readerBackground the reader's background
+ * @returns {{r: number, g: number, b: number}} the frame's canvas
+ */
+function canvasBehind(doc, view, readerBackground) {
+  const host = view.frameElement;
+  const hostView = host && host.ownerDocument.defaultView;
+  if (!hostView || usesDarkScheme(doc.documentElement, view) === usesDarkScheme(host, hostView)) {
+    return readerBackground;
+  }
+  const canvas = parseColor(resolvedColor(doc, 'Canvas', view.getComputedStyle(doc.documentElement).colorScheme));
+  return canvas && canvas.a >= 1 ? { r: canvas.r, g: canvas.g, b: canvas.b } : readerBackground;
+}
+
+/**
  * The opaque colour behind an element: the background of the element or of its nearest
  * ancestor that paints one, translucent ones laid over what is beneath them, and the
- * reader's own background when none of them paints any.
+ * frame's canvas when none of them paints any. Each element's result is kept, so a
+ * mail is walked once whatever its depth.
  *
  * @param {Element} element the element
  * @param {Window} view the frame's window
- * @param {{r: number, g: number, b: number}} readerBackground the reader's background
+ * @param {{r: number, g: number, b: number}} canvas the frame's canvas
+ * @param {Map<Element, object>} known the results already computed for this mail
  * @returns {{r: number, g: number, b: number}|null} the colour seen behind the text,
  *          or null when a picture is part of it, which no colour can stand for
  */
-function backgroundBehind(element, view, readerBackground) {
-  const layers = [];
-  for (let current = element; current && current.nodeType === 1; current = current.parentElement) {
-    const style = view.getComputedStyle(current);
-    if (style.backgroundImage && style.backgroundImage !== 'none') {
-      return null;
-    }
+function backgroundBehind(element, view, canvas, known) {
+  if (!element || element.nodeType !== 1) {
+    return canvas;
+  }
+  if (known.has(element)) {
+    return known.get(element);
+  }
+  const style = view.getComputedStyle(element);
+  let seen;
+  if (style.backgroundImage && style.backgroundImage !== 'none') {
+    seen = null;
+  } else {
     const color = parseColor(style.backgroundColor);
-    if (color && color.a > 0) {
-      layers.push(color);
-      if (color.a >= 1) {
-        break;
-      }
+    if (color && color.a >= 1) {
+      seen = { r: color.r, g: color.g, b: color.b };
+    } else {
+      const beneath = backgroundBehind(element.parentElement, view, canvas, known);
+      seen = beneath && color && color.a > 0 ? blend(color, beneath) : beneath;
     }
   }
-  let seen = readerBackground;
-  for (let i = layers.length - 1; i >= 0; i--) {
-    seen = blend(layers[i], seen);
-  }
+  known.set(element, seen);
   return seen;
 }
 
@@ -232,12 +273,16 @@ function backgroundBehind(element, view, readerBackground) {
  *
  * @param {Document} doc the frame's document
  * @param {string} cssColor the colour, such as `var(--allPagesBaseTextColor, #E6E9EB)`
+ * @param {string} [colorScheme] the colour scheme to resolve it in, such as the root's
  * @returns {string} its computed value, as getComputedStyle gives it
  */
-function resolvedColor(doc, cssColor) {
+function resolvedColor(doc, cssColor, colorScheme) {
   const probe = doc.createElement('span');
   probe.style.setProperty('display', 'none', 'important');
   probe.style.setProperty('color', cssColor, 'important');
+  if (colorScheme) {
+    probe.style.setProperty('color-scheme', colorScheme, 'important');
+  }
   doc.body.appendChild(probe);
   const color = doc.defaultView.getComputedStyle(probe).color;
   probe.remove();
@@ -285,11 +330,12 @@ function replacementFor(color, behind, theme) {
  * <p>
  * The colour is written as an important inline style, so that it wins over the sender's
  * style sheets and inline styles alike. A link the sender did not colour keeps the
- * theme's link colour on the reader's own background, which the theme chose for it.
+ * theme's link colour where the frame's dark canvas shows, which the theme chose for it.
  *
  * @param {Document} doc the frame's loaded document
  * @param {{r: number, g: number, b: number}} readerBackground the reader's background,
- *          seen through the frame wherever the mail paints none
+ *          seen through the frame where the mail paints none and the browser paints no
+ *          canvas of its own
  * @param {string} themeTextColor the CSS colour of the theme's text
  * @param {string} themeLinkColor the CSS colour of the theme's links
  * @returns {number} how many elements had their colour changed
@@ -300,6 +346,8 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor,
     return 0;
   }
   const background = readerBackground || DEFAULT_DARK_BACKGROUND;
+  const canvas = canvasBehind(doc, view, background);
+  const known = new Map();
   const elements = [doc.body, ...doc.body.querySelectorAll('*')]
     .filter(element => !NO_TEXT_TAGS.includes(element.localName) && hasOwnText(element));
   // Every decision is read first and written after, so a colour written on a parent
@@ -308,28 +356,33 @@ export function adaptTextToDarkBackground(doc, readerBackground, themeTextColor,
   const textColor = resolvedColor(doc, themeTextColor);
   const themeTextRgb = parseColor(textColor);
   const changes = [];
+  const kept = [];
   elements.forEach(element => {
     const style = view.getComputedStyle(element);
     const color = parseColor(style.color);
-    const behind = color && color.a > 0 && backgroundBehind(element, view, background);
+    const behind = color && color.a > 0 && backgroundBehind(element, view, canvas, known);
     const isThemeLink = style.color === linkColor && !!element.closest('a, .ec-quoted-toggle');
-    const onReaderBackground = behind && ['r', 'g', 'b'].every(channel => behind[channel] === background[channel]);
-    if (!behind || (isThemeLink && onReaderBackground)
-        || contrast(blend(color, behind), behind) >= MIN_CONTRAST) {
-      return;
-    }
-    const replacement = replacementFor(color, behind, {
-      themeText: themeTextColor,
-      themeTextRgb,
-      isThemeText: style.color === textColor,
-      isThemeLink,
-    });
+    const onReaderBackground = behind && luminance(canvas) < LIGHT_TEXT_BELOW
+        && ['r', 'g', 'b'].every(channel => behind[channel] === canvas[channel]);
+    const replacement = behind && !(isThemeLink && onReaderBackground)
+        && contrast(blend(color, behind), behind) < MIN_CONTRAST
+        && replacementFor(color, behind, {
+          themeText: themeTextColor,
+          themeTextRgb,
+          isThemeText: style.color === textColor,
+          isThemeLink,
+        });
     if (replacement) {
       changes.push([element, replacement]);
+    } else {
+      kept.push([element, style.color]);
     }
   });
   changes.forEach(([element, replacement]) => {
     element.style.setProperty('color', replacement, 'important');
   });
+  // A kept text inheriting a colour written above it gets its own back, read in one pass.
+  kept.filter(([element, color]) => view.getComputedStyle(element).color !== color)
+    .forEach(([element, color]) => element.style.setProperty('color', color, 'important'));
   return changes.length;
 }
