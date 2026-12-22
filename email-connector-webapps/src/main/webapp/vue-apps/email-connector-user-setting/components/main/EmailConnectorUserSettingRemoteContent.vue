@@ -36,7 +36,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         class="remote-content-edit-senders"
         icon
         @click="$root.$emit('open-email-trusted-senders-drawer')">
-        <v-icon size="18" class="icon-default-color">fas fa-pen</v-icon>
+        <v-icon size="20" class="icon-default-color">fa-edit</v-icon>
       </v-btn>
       <v-switch
         v-model="blockRemoteContent"
