@@ -5546,6 +5546,42 @@ public class EmailBoxServiceTest {
 
   @Test
   @SneakyThrows
+  void mailWithAMessageIdLongerThanTheThreadColumnIsGroupedWithItsReplies() {
+    // One reply is cached before the parent and one after, so both lookups have to match
+    // on the full Message-ID while the thread id stored stays within the column.
+    String longId = "<" + "a".repeat(300) + "@host>";
+    List<Email> rows = stubStatefulThreadingStorage();
+    MimeMessage earlyReply = threadedMessage("<early@host>", longId, longId, null, new Date(2000));
+    MimeMessage parent = threadedMessage(longId, null, null, null, new Date(1000));
+    MimeMessage lateReply = threadedMessage("<late@host>", longId, longId, null, new Date(3000));
+    MimeMessage alone = threadedMessage("<" + "b".repeat(300) + "@host>", null, null, null, new Date(4000));
+    mockInboxWithMessages(userEmailSetting(), new MimeMessage[] { earlyReply, parent, lateReply, alone });
+    emailBoxService.synchronize(TEST_USER);
+    assertEquals(4, rows.size());
+    Map<String, String> threadIds = new HashMap<>();
+    rows.forEach(row -> threadIds.put(row.getMailHeaderId(), row.getThreadId()));
+    assertTrue(threadIds.containsKey(longId), "the message keeps its full Message-ID");
+    assertEquals(threadIds.get(longId), threadIds.get("<early@host>"));
+    assertEquals(threadIds.get(longId), threadIds.get("<late@host>"));
+    assertEquals(2, new HashSet<>(threadIds.values()).size(), "another long Message-ID starts another conversation");
+    threadIds.values().forEach(threadId -> assertTrue(threadId.length() <= 255, "thread id too long for the column"));
+  }
+
+  @Test
+  @SneakyThrows
+  void mailWithAMessageIdLongerThanTheThreadColumnStartsADigestedThread() {
+    String longId = "<" + "a".repeat(300) + "@host>";
+    List<Email> rows = stubStatefulThreadingStorage();
+    MimeMessage parent = threadedMessage(longId, null, null, null, new Date(1000));
+    MimeMessage reply = threadedMessage("<reply@host>", longId, longId, null, new Date(2000));
+    mockInboxWithMessages(userEmailSetting(), new MimeMessage[] { parent, reply });
+    emailBoxService.synchronize(TEST_USER);
+    assertEquals(2, rows.size());
+    rows.forEach(row -> assertEquals(EmailThreadingUtils.toThreadId(longId), row.getThreadId()));
+  }
+
+  @Test
+  @SneakyThrows
   void lateMessageReferencingTwoThreadsMergesThemIntoTheOldest() {
     // Two fragments exist before the linking message arrives: A alone, and C whose only
     // reference points at a not-yet-cached B. When B finally lands it references A (the
