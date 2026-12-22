@@ -38,7 +38,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         icon
         x-small
         @click="$root.$emit('open-email-folders-drawer')">
-        <v-icon size="12" class="icon-default-color">fa-pen</v-icon>
+        <v-icon size="12" class="icon-default-color">fa-cog</v-icon>
       </v-btn>
     </v-subheader>
     <v-list-item-group
