@@ -150,7 +150,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :title="$t('emailConnector.mailBox.list.drawer.detail.purge.label')"
         @click="purgeEmails()"
         icon>
-        <v-icon size="20" class="error--text">fa-times-circle</v-icon>
+        <v-icon size="20" class="error--text">fa-trash</v-icon>
       </v-btn>
     </template>
     <!-- The selection panel's actions, as flat tiles: an icon above a short label, all
@@ -532,7 +532,7 @@ export default {
         this.canDiscardSelection && tile('discard', 'fa-trash', 'discard', `${detail}.discard.label`, () => this.discardDrafts(), { danger: true }),
         (this.canDeleteSelection || this.canApplyJunkActions) && tile('delete', 'fa-trash', 'delete', `${detail}.delete.label`, () => this.deleteEmails(),
           { danger: true }),
-        this.canApplyTrashActions && tile('purge', 'fa-times-circle', 'purge', `${detail}.purge.label`, () => this.purgeEmails(), { danger: true }),
+        this.canApplyTrashActions && tile('purge', 'fa-trash', 'purge', `${detail}.purge.label`, () => this.purgeEmails(), { danger: true }),
       ].filter(Boolean);
     },
     /**
