@@ -301,7 +301,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <v-icon
           class="error--text mx-auto"
           size="16">
-          fa-times-circle
+          fa-trash
         </v-icon>
       </v-sheet>
       <span>

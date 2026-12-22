@@ -127,7 +127,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         color="error"
         @click="purgeEmail()"
         icon>
-        <v-icon size="20">fa-times-circle</v-icon>
+        <v-icon size="20">fa-trash</v-icon>
       </v-btn>
     </template>
   </v-layout>
