@@ -39,7 +39,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           size="16"
           color="warning"
           class="me-3">
-          fa-share-square
+          fa-share
         </v-icon>
         <span class="text--primary flex-grow-1 me-2">{{ message }}</span>
         <v-btn
