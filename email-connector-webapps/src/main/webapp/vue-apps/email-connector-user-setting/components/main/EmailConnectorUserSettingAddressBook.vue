@@ -59,7 +59,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           icon
           @click="syncAddressBook">
           <v-icon size="18">
-            fas fa-sync
+            fas fa-sync-alt
           </v-icon>
         </v-btn>
         <v-switch
