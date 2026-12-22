@@ -140,7 +140,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :loading="refreshing"
           class="btn"
           @click="refresh">
-          <v-icon size="14" class="me-2">fas fa-sync</v-icon>
+          <v-icon size="14" class="me-2">fas fa-sync-alt</v-icon>
           {{ $t('UserSettings.emailConnector.folders.refresh') }}
         </v-btn>
         <v-spacer />
