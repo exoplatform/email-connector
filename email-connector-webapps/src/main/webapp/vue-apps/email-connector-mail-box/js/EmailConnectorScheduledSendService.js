@@ -33,8 +33,8 @@ export const MAX_SCHEDULE_HORIZON_MS = 365 * 24 * 60 * 60 * 1000;
  * opened from it show the ones the mail's state offers (scheduledActions), in that order.
  */
 export const SCHEDULED_ACTIONS = {
-  edit: { icon: 'fa-pen', label: 'emailConnector.mailBox.scheduled.action.edit' },
-  reschedule: { icon: 'fa-calendar-alt', label: 'emailConnector.mailBox.scheduled.action.reschedule' },
+  edit: { icon: 'fa-edit', label: 'emailConnector.mailBox.scheduled.action.edit' },
+  reschedule: { icon: 'fa-clock', label: 'emailConnector.mailBox.scheduled.action.reschedule' },
   sendNow: { icon: 'fa-paper-plane', label: 'emailConnector.mailBox.scheduled.action.sendNow' },
   retry: { icon: 'fa-redo', label: 'emailConnector.mailBox.scheduled.action.retry' },
   sendAgain: { icon: 'fa-redo', label: 'emailConnector.mailBox.scheduled.action.sendAgain' },
