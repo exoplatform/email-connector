@@ -54,7 +54,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           class="text-none flex-shrink-0"
           v-bind="attrs"
           v-on="on">
-          <v-icon size="13" class="me-1 icon-default-color">fa-tag</v-icon>
+          <v-icon size="13" class="me-1 icon-default-color">fa-th-large</v-icon>
           {{ $t('emailConnector.mailBox.list.drawer.category.add') }}
         </v-btn>
       </template>
