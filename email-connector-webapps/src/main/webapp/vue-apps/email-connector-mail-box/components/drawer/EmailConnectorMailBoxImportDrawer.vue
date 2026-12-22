@@ -48,7 +48,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             @dragover.prevent="dragging = true"
             @dragleave.prevent="dragging = false"
             @drop.prevent="onDrop">
-            <v-icon size="32" class="mb-2 icon-default-color">fa-file-import</v-icon>
+            <v-icon size="32" class="mb-2 icon-default-color">fa-upload</v-icon>
             <span>{{ $t('emailConnector.mailBox.import.drawer.dropHere') }}</span>
           </div>
           <input
