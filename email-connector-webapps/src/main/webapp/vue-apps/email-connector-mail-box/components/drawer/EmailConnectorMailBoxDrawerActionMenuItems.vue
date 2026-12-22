@@ -186,7 +186,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <v-icon
           class="icon-default-color mx-auto"
           size="16">
-          fa-file-download
+          fa-download
         </v-icon>
       </v-sheet>
       <span>
