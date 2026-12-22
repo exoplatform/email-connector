@@ -47,7 +47,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :disabled="importing"
           @click="chooseFile">
           <v-list-item-icon class="me-2 my-auto">
-            <v-icon size="16">fas fa-file-import</v-icon>
+            <v-icon size="16">fas fa-upload</v-icon>
           </v-list-item-icon>
           <v-list-item-title>{{ $t('emailConnector.contacts.menu.import') }}</v-list-item-title>
         </v-list-item>
