@@ -108,7 +108,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :loading="downloadingZip"
         @click="downloadSelection()"
         icon>
-        <v-icon size="20" class="icon-default-color">fa-file-archive</v-icon>
+        <v-icon size="20" class="icon-default-color">fa-download</v-icon>
       </v-btn>
       <v-btn
         v-if="canDeleteSelection"
@@ -527,7 +527,7 @@ export default {
         this.canApplyTrashActions && tile('restore', 'fa-trash-restore', 'restore', `${detail}.restore.label`, () => this.restoreEmails()),
         this.canOfferMove && Object.assign(tile('move', 'fa-folder-open', 'moveTo', `${detail}.moveTo.label`, () => this.moveEmails(),
           { disabled: !this.canMoveSelection }), { title: this.moveTitle }),
-        this.canDownloadSelection && tile('zip', 'fa-file-archive', 'downloadZip', 'emailConnector.mailBox.export.zip', () => this.downloadSelection(),
+        this.canDownloadSelection && tile('zip', 'fa-download', 'downloadZip', 'emailConnector.mailBox.export.zip', () => this.downloadSelection(),
           { loading: this.downloadingZip }),
         this.canDiscardSelection && tile('discard', 'fa-trash', 'discard', `${detail}.discard.label`, () => this.discardDrafts(), { danger: true }),
         (this.canDeleteSelection || this.canApplyJunkActions) && tile('delete', 'fa-trash', 'delete', `${detail}.delete.label`, () => this.deleteEmails(),
