@@ -61,7 +61,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         color="error"
         icon
         @click="$emit('remove')">
-        <v-icon size="16">fas fa-minus</v-icon>
+        <v-icon size="16">fas fa-times</v-icon>
       </v-btn>
     </div>
     <v-text-field
