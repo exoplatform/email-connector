@@ -39,7 +39,7 @@ affordance that opens the drawer.
           max-height="36"
           @click="open">
           <v-icon size="20" class="text-light-color">
-            fa-sliders-h
+            fa-edit
           </v-icon>
         </v-btn>
       </div>
