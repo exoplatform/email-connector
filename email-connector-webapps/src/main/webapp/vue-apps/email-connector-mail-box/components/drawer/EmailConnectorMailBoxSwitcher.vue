@@ -112,7 +112,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       <v-divider class="my-1" />
       <v-list-item @click="manage">
         <v-list-item-icon class="me-3 my-auto">
-          <v-icon size="16" class="icon-default-color">fa-users-cog</v-icon>
+          <v-icon size="16" class="icon-default-color">fa-cog</v-icon>
         </v-list-item-icon>
         <v-list-item-title>{{ $t('emailConnector.mailBox.switcher.manage') }}</v-list-item-title>
       </v-list-item>
