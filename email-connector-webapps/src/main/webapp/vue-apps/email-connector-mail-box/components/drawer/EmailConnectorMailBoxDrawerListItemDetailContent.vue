@@ -144,7 +144,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             :favorite="!!email.starred"
             :can-toggle="canToggleFavorite"
             :shared-owner="starSharedOwner"
-            :size="18"
+            :size="20"
+            :fixed-button-size="36"
             @toggle="toggleFavorite" />
           <!-- Reply and the ⋮ menu (reply all, forward…) are withheld from a message
                whose full copy could not be read: its recipients and body are not
