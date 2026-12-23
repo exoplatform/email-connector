@@ -556,6 +556,11 @@ export const LIST_TOP_ROW_HEIGHT = `${LIST_TOP_ROW_HEIGHT_PX}px`;
 /** What centres a dense row in the list's first row, as CSS: the rail's top padding. */
 export const RAIL_TOP_PADDING = `${(LIST_TOP_ROW_HEIGHT_PX - DENSE_ROW_HEIGHT_PX) / 2}px`;
 
+// The unread dot's colour, one for the folders rail and the email list (EXO-97115): the
+// platform notifications badge's, branding variable and fallback as social's
+// TopBarNotification.vue writes it.
+export const UNREAD_DOT_COLOR = 'var(--allPagesBadgePrimaryColor, #d32a2a)';
+
 // Above this a count shows as "99+", the platform's convention for a badge (social's
 // UserNotificationType writes it inline the same way; there is no shared formatter).
 const COUNT_DISPLAY_MAX = 99;

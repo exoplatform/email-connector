@@ -87,7 +87,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                 <v-list-item-icon :class="rail ? 'mx-auto' : 'ms-0 me-2'" class="my-auto align-self-center align-center">
                   <v-badge
                     :value="rail && (entry.unread || entry.attention)"
-                    :color="entry.attention ? 'warning' : 'primary'"
+                    :color="entry.attention ? 'warning' : UNREAD_DOT_COLOR"
                     dot
                     overlap>
                     <v-icon size="16" :class="{ 'warning--text': entry.attention }">{{ entry.icon }}</v-icon>
@@ -132,13 +132,13 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 // The first row sits on the list's chips row (the FOLDERS header, or the rail's first entry).
-import { LIST_TOP_ROW_HEIGHT as TOP_ROW_HEIGHT, RAIL_TOP_PADDING } from '../../js/EmailConnectorMailBoxService.js';
+import { LIST_TOP_ROW_HEIGHT as TOP_ROW_HEIGHT, RAIL_TOP_PADDING, UNREAD_DOT_COLOR } from '../../js/EmailConnectorMailBoxService.js';
 import folderDropMixin from '../../js/EmailConnectorMailBoxFolderDropMixin.js';
 import { buildFolderTree, readCollapsedFolders, toggleCollapsedFolder, visibleFolderRows } from '../../js/EmailConnectorFolderTree.js';
 
 export default {
   mixins: [folderDropMixin],
-  data: () => ({ TOP_ROW_HEIGHT, RAIL_TOP_PADDING, collapsed: readCollapsedFolders() }),
+  data: () => ({ TOP_ROW_HEIGHT, RAIL_TOP_PADDING, UNREAD_DOT_COLOR, collapsed: readCollapsedFolders() }),
   props: {
     // The menu's folders, categories, listed folder, open view; counts by key / id.
     folders: { type: Array, default: () => [{ key: 'INBOX', type: 'BUILT_IN' }] },
