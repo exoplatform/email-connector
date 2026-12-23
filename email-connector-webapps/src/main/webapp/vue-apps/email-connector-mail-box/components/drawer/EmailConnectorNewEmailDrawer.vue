@@ -272,7 +272,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               :aria-checked="readReceiptRequested ? 'true' : 'false'"
               role="menuitemcheckbox"
               class="px-2 read-receipt-toggle"
-              @click="readReceiptRequested = !readReceiptRequested">
+              @click="toggleReadReceipt">
               <v-list-item-icon class="me-2 my-auto">
                 <v-icon size="16" :class="readReceiptRequested ? 'primary--text' : 'icon-default-color'">
                   {{ readReceiptRequested ? 'fas fa-check-square' : 'far fa-square' }}
@@ -846,6 +846,13 @@ export default {
     }
   },
   methods: {
+    // Ticks or unticks the read receipt request from the "More options" menu, and closes
+    // the menu (EXO-97127). Bound to the entry's Vue click, which a mouse click and Enter
+    // on the focused entry both emit.
+    toggleReadReceipt() {
+      this.readReceiptRequested = !this.readReceiptRequested;
+      this.moreOptionsMenu = false;
+    },
     /**
      * Opens the composer for a new mail, a reply, a reply-all or a forward.
      *
