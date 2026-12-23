@@ -65,6 +65,12 @@ export default {
       type: Number,
       default: 14,
     },
+    // The button's size in px, when it must not follow the icon's (EXO-97129): the open
+    // email's actions share one 36px button. Empty, the button is the icon's size + 10.
+    fixedButtonSize: {
+      type: Number,
+      default: null,
+    },
   },
   computed: {
     /**
@@ -88,7 +94,7 @@ export default {
     },
     // Keep the click target slightly larger than the glyph without inflating rows.
     buttonSize() {
-      return this.size + 10;
+      return this.fixedButtonSize || this.size + 10;
     },
   },
 };
