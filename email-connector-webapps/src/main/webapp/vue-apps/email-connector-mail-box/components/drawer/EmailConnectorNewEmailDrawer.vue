@@ -304,6 +304,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               <v-btn
                 :disabled="disabled || scheduling || scheduleMode || (scheduledEdit && !scheduledChanged)"
                 :loading="loading"
+                :class="postButtonRadiusClass"
                 @click="scheduledEdit ? updateScheduled() : sendEmail()"
                 class="btn btn-primary composer-send-button">
                 {{ scheduledEdit ? $t('emailConnector.mailBox.newEmail.drawer.scheduled.update')
@@ -319,8 +320,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                     :disabled="disabled || loading || scheduleMode"
                     :aria-label="$t('emailConnector.mailBox.newEmail.drawer.schedule.openMenu')"
                     :title="$t('emailConnector.mailBox.newEmail.drawer.schedule.openMenu')"
+                    :class="scheduleButtonRadiusClass"
                     min-width="28"
-                    class="btn btn-primary px-0 ms-1 schedule-send-menu-button"
+                    class="btn btn-primary px-0 ms-2px schedule-send-menu-button"
                     v-bind="menuAttrs"
                     v-on="on">
                     <v-icon size="16">fas fa-caret-down</v-icon>
@@ -624,6 +626,14 @@ export default {
     },
   },
   computed: {
+    // The Send / arrow pair squares the two sides that touch, inverted in RTL, as social's
+    // activity composer does (EXO-97124).
+    postButtonRadiusClass() {
+      return this.$vuetify.rtl && 'rounded-l-0' || 'rounded-r-0';
+    },
+    scheduleButtonRadiusClass() {
+      return this.$vuetify.rtl && 'rounded-r-0' || 'rounded-l-0';
+    },
     /**
      * What the reader's notice needs to offer the quote's images: that they are held
      * back. Nothing while no image is.
