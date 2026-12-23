@@ -64,12 +64,12 @@
               <v-btn
                 v-if="canFavorite"
                 icon
-                x-small
+                small
                 class="ms-2 flex-grow-0 flex-shrink-0"
                 :style="{opacity: hover ? 1 : 0, pointerEvents: hover ? 'auto' : 'none'}"
                 :title="favoriteLabel"
                 @click.stop.prevent="toggleFavorite">
-                <v-icon size="14" :class="favorite ? 'amber--text text--darken-1' : 'icon-default-color'">
+                <v-icon size="16" :class="favorite ? 'amber--text text--darken-1' : 'icon-default-color'">
                   {{ favorite ? 'fas fa-star' : 'far fa-star' }}
                 </v-icon>
               </v-btn>
