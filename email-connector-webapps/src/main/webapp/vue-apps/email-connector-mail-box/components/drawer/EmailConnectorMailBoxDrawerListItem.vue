@@ -139,7 +139,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               width="8"
               min-width="8"
               height="8"
-              class="my-0 me-1 error-color-background" />
+              :color="UNREAD_DOT_COLOR"
+              class="my-0 me-1" />
             <v-list-item-content :class="['py-0', { 'font-weight-bold': threadUnread }]">
               <!-- The participants line, and after them the conversation's size.
                    A conversation the user has a reply half-written in says so right
@@ -287,7 +288,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <script>
 import { selectionKey } from '../../js/EmailConnectorMailBoxSelection.js';
 import { waitingSuggestionCount } from '../../js/EmailConnectorMailFilters.js';
-import { SUGGESTIONS_VIEW, folderIcon } from '../../js/EmailConnectorMailBoxService.js';
+import { SUGGESTIONS_VIEW, UNREAD_DOT_COLOR, folderIcon } from '../../js/EmailConnectorMailBoxService.js';
 import { canDragFrom, dragLabel, dragPayloadOfRow, draggedRowCount, startDrag } from '../../js/EmailConnectorMailBoxDragAndDrop.js';
 
 // The icon the folder column gives the Suggestions view, read once for every row: the
@@ -297,6 +298,7 @@ const SUGGESTIONS_ICON = folderIcon({ key: SUGGESTIONS_VIEW, type: 'BUILT_IN' })
 export default {
   data() {
     return {
+      UNREAD_DOT_COLOR,
       menuOpen: false,
       isHover: false,
       // Whether the keyboard focus is inside the row: kept apart from the pointer's
