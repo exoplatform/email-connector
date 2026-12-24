@@ -293,7 +293,8 @@
   </module>
 
   <!-- The Email app's contributions to the AI assistant's chat (EXO-91676): the
-       send_email_draft approval card, which names the draft's files. The name MUST
+       approval cards of its tools, such as send_email_draft's, which names the draft's
+       files, and the automation form's link to the email filters (EXO-98146). The name MUST
        contain "AiAgentChatExtension": the chat loads AiAgentChatGrp, then runs the modules
        whose NAME holds it (includeExtensions matches on the name). Harmless where the AI
        add-on is not installed: nothing loads that group. -->

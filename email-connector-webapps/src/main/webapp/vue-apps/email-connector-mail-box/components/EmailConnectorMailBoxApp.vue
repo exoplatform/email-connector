@@ -60,8 +60,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
          Manage (EXO-90656); registered by the user-setting bundle. -->
     <email-connector-user-setting-forwarding-drawer />
     <!-- The settings' filters drawer, reused whole, opened by a mail's "Create a filter
-         from this mail" with the rule the mail suggests (EXO-90654); registered by the
-         user-setting bundle, like the drawers above. -->
+         from this mail" with the rule the mail suggests (EXO-90654), and on its list by
+         the AI assistant's automation form (EXO-98146); registered by the user-setting
+         bundle, like the drawers above. -->
     <email-connector-user-setting-filters-drawer />
     <!-- A filter's matched mails, stacked over the filters drawer; mounted after it. -->
     <email-connector-user-setting-filter-log-drawer />
@@ -88,6 +89,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
+import { OPEN_FILTERS_DRAWER_EVENT } from '../../email-connector-user-setting/js/EmailConnectorFilters.js';
 import { OPEN_FORWARDING_DRAWER_EVENT } from '../../email-connector-user-setting/js/EmailConnectorForwarding.js';
 
 export default {
@@ -123,6 +125,10 @@ export default {
           // The forwarding drawer alone, as the band's Manage opens it: a forwarding
           // notification's click (EXO-90656).
           this.$root.$emit(OPEN_FORWARDING_DRAWER_EVENT);
+        } else if (this.userEmailSetting.connected && event?.detail?.filters) {
+          // The filters drawer alone, on its list, as the Settings row opens it: the
+          // link of the AI assistant's automation form (EXO-98146).
+          this.$root.$emit(OPEN_FILTERS_DRAWER_EVENT);
         } else if (this.userEmailSetting.connected && event?.detail?.sharedWithMe) {
           // The sharing drawer alone, on "Shared with me", as the switcher's "Manage
           // shared mailboxes" opens it: a shared-mailbox invitation's click (EXO-90830).
