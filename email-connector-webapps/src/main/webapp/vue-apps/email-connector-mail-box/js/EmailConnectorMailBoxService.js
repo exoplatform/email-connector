@@ -2458,6 +2458,49 @@ export function getEditorUrl(documentId, mode) {
 }
 
 /**
+ * Whether a document's space keeps its documents inside, as Documents answers it for
+ * the current user: such a document is sent as a link to it, never as a file. The id
+ * to link is the document's own, or its target's for a shortcut, which Documents
+ * decides on its target too.
+ *
+ * @param {String} documentId the document's id
+ * @returns {Promise<Object>} {keptInsideSpace, linkId}; rejected when the document
+ *   cannot be read, or comes back without its permissions
+ */
+export function getDocumentSpaceKeeping(documentId) {
+  return fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/v1/documents/${encodeURIComponent(documentId)}`, {
+    credentials: 'include',
+    method: 'GET',
+  }).then(resp => {
+    if (!resp?.ok) {
+      throw new Error(`Could not read the document (${resp?.status})`);
+    }
+    return resp.json();
+  }).then(node => {
+    if (!node?.acl) {
+      throw new Error('The document came back without its permissions');
+    }
+    return {
+      keptInsideSpace: node.acl.keptInsideSpace === true,
+      linkId: node.sourceID || node.id || documentId,
+    };
+  });
+}
+
+/**
+ * Where a document opens, previewed in Documents: the permanent address Documents
+ * gives a file, absolute, since it goes into a mail read elsewhere. The reader's own
+ * rights decide what they see there.
+ *
+ * @param {String} documentId the document's id
+ * @returns {String} the document's address
+ */
+export function getDocumentPreviewUrl(documentId) {
+  const params = new URLSearchParams({ documentPreviewId: documentId });
+  return `${window.location.origin}${eXo.env.portal.context}/${eXo.env.portal.defaultPortal}/documents?${params}`;
+}
+
+/**
  * Shows a toast through the platform's global alert bus. Used from here rather than a
  * component's $root because the save completes asynchronously, after the user has
  * picked a folder, when the click that started it is long gone.

@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.util.Date;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,9 +40,12 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.documents.exception.DocumentContentRefusedException;
+import org.exoplatform.documents.exception.DocumentSharingRefusedException;
 import org.exoplatform.documents.model.FileNode;
 import org.exoplatform.documents.model.FolderNode;
 import org.exoplatform.documents.service.DocumentFileService;
+import org.exoplatform.emailConnector.LogCapture;
 import org.exoplatform.emailConnector.constant.DocumentRefusalReason;
 import org.exoplatform.emailConnector.exception.DocumentRefusedException;
 import org.exoplatform.emailConnector.model.EmailDocumentContent;
@@ -254,6 +259,37 @@ class DocumentsEmailDocumentReaderTest {
 
     assertEquals(DocumentRefusalReason.UNREADABLE, refusal.getReason());
     assertEquals("deck.pptx", refusal.getDocumentName());
+  }
+
+  /**
+   * A content the document's space keeps inside is refused as such, named, so the caller
+   * can tell the user to send its link; the reader logs nothing, since Documents logged
+   * the refusal when it made it, whereas a content that fails to read is logged.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aContentTheSpaceKeepsInsideIsRefusedAsKeptInsideWithoutAWarning() throws Exception {
+    when(documentFileService.getDocumentById(DOCUMENT_ID, USERNAME)).thenReturn(file("plan.pdf", 5, "application/pdf"));
+    DocumentSharingRefusedException spaceRefusal = new DocumentSharingRefusedException(DocumentSharingRefusedException.KEPT_INSIDE_DOWNLOAD,
+                                                                                       12L,
+                                                                                       DOCUMENT_ID,
+                                                                                       DocumentSharingRefusedException.DOWNLOAD_ACTION);
+    when(documentFileService.getDocumentContent(DOCUMENT_ID, USERNAME)).thenThrow(new DocumentContentRefusedException(spaceRefusal));
+
+    try (LogCapture log = new LogCapture(DocumentsEmailDocumentReader.class)) {
+      DocumentRefusedException refusal = refusal(1024);
+
+      assertEquals(DocumentRefusalReason.KEPT_INSIDE, refusal.getReason());
+      assertEquals("plan.pdf", refusal.getDocumentName());
+      assertEquals(List.of(), log.warningsAndAbove());
+    }
+
+    doThrow(new IllegalStateException("jcr")).when(documentFileService).getDocumentContent(DOCUMENT_ID, USERNAME);
+    try (LogCapture log = new LogCapture(DocumentsEmailDocumentReader.class)) {
+      assertEquals(DocumentRefusalReason.UNREADABLE, refusal(1024).getReason());
+      assertEquals(1, log.warningsAndAbove().size());
+    }
   }
 
   /**

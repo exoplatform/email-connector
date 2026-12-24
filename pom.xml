@@ -27,7 +27,7 @@
   <properties>
     <!-- 3rd party libraries versions -->
     <org.exoplatform.commons-exo.version>8.0.x-devx-SNAPSHOT</org.exoplatform.commons-exo.version>
-    <addon.exo.documents.version>8.0.x-SNAPSHOT</addon.exo.documents.version>
+    <addon.exo.documents.version>8.0.x-devx-SNAPSHOT</addon.exo.documents.version>
     <!-- The agenda add-on, into which a mail's invitation is landed (AgendaInvitationCalendarPlugin); provided, never shipped -->
     <addon.exo.agenda.version>8.0.x-devx-SNAPSHOT</addon.exo.agenda.version>
     <!-- vCard parsing for the CardDAV address book sync -->

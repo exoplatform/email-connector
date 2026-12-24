@@ -110,6 +110,8 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 
 import io.meeds.mcp.server.plugin.McpToolPlugin;
+import io.meeds.portal.permlink.model.PermanentLinkObject;
+import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.social.timezone.service.UserTimeZoneService;
 
 /**
@@ -207,6 +209,12 @@ public class EmailMcpTool implements McpToolPlugin {
   private static final String           GONE_DOCUMENT_REFUSAL = "The draft was no longer found when its files were added: "
       + "it was sent or deleted meanwhile.";
 
+  /** What to do with a document its space keeps inside, when its link comes with it. */
+  private static final String           KEPT_INSIDE_LINK_ADVICE = " Put the link given with it in the mail instead.";
+
+  /** The object type Documents' permanent links are resolved under. */
+  private static final String           DOCUMENT_LINK_TYPE = "document";
+
   /** Why a document named for a draft is not on it, in words the caller can relay. */
   private static final Map<DocumentRefusalReason, String> DOCUMENT_REFUSALS =
                                                             Map.of(DocumentRefusalReason.NOT_FOUND,
@@ -222,6 +230,8 @@ public class EmailMcpTool implements McpToolPlugin {
                                                                    "The file could not be read.",
                                                                    DocumentRefusalReason.DOCUMENTS_UNAVAILABLE,
                                                                    "Documents are not available on this platform.",
+                                                                   DocumentRefusalReason.KEPT_INSIDE,
+                                                                   "Sending this document as a file is disabled by its space's settings.",
                                                                    DocumentRefusalReason.FAILED,
                                                                    FAILED_DOCUMENT_REFUSAL);
 
@@ -3100,9 +3110,37 @@ public class EmailMcpTool implements McpToolPlugin {
    * @return the model
    */
   private RefusedDocumentModel toRefusedDocumentModel(RefusedDocument refused) {
-    return new RefusedDocumentModel(refused.getDocumentId(),
-                                    refused.getName(),
-                                    DOCUMENT_REFUSALS.getOrDefault(refused.getReason(), "The document was not attached."));
+    String reason = DOCUMENT_REFUSALS.getOrDefault(refused.getReason(), "The document was not attached.");
+    if (refused.getReason() == DocumentRefusalReason.KEPT_INSIDE) {
+      // The link goes into a mail read elsewhere: absolute, as the documents tools' own
+      // relative one is not, and a draft's body keeps only a web, mail or phone target
+      String link = documentLink(refused.getDocumentId());
+      if (link != null) {
+        return new RefusedDocumentModel(refused.getDocumentId(), refused.getName(), reason + KEPT_INSIDE_LINK_ADVICE, link);
+      }
+    }
+    return new RefusedDocumentModel(refused.getDocumentId(), refused.getName(), reason);
+  }
+
+  /**
+   * Where a document opens, previewed in Documents, on this deployment's domain: the
+   * address its permanent link resolves to. Null when there is none, as when the
+   * Documents add-on is not deployed.
+   *
+   * @param documentId the document's id
+   * @return the link, or null
+   */
+  String documentLink(String documentId) {
+    try {
+      PermanentLinkService permanentLinkService = CommonsUtils.getService(PermanentLinkService.class);
+      String path = permanentLinkService == null ? null
+                                                 : permanentLinkService.getLink(new PermanentLinkObject(DOCUMENT_LINK_TYPE,
+                                                                                                        documentId));
+      return StringUtils.isBlank(path) ? null : StringUtils.removeEnd(CommonsUtils.getCurrentDomain(), "/") + path;
+    } catch (ObjectNotFoundException | RuntimeException e) {
+      LOG.debug("No link to document {}", documentId, e);
+      return null;
+    }
   }
 
   /**

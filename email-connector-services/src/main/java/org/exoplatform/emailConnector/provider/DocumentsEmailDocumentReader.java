@@ -26,6 +26,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.stereotype.Component;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.documents.exception.DocumentContentRefusedException;
 import org.exoplatform.documents.model.AbstractNode;
 import org.exoplatform.documents.model.FileNode;
 import org.exoplatform.documents.service.DocumentFileService;
@@ -90,6 +91,8 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
    * declared size is wrong -- Documents declares 0 when it cannot read the size -- is
    * still refused before it fills memory. A failure of Documents itself while reading is
    * refused as unreadable, which keeps it this document's: the next one is still read.
+   * A content the document's space keeps inside is refused as such, unlogged here:
+   * Documents refuses it before opening it and logs that refusal itself.
    */
   @Override
   public EmailDocumentContent readDocument(String documentId,
@@ -166,7 +169,8 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
    * @param username the user
    * @param name the document's name, for the refusal
    * @return the content, never null
-   * @throws DocumentRefusedException when it is gone or cannot be read
+   * @throws DocumentRefusedException when it is gone, kept inside its space, or cannot be
+   *           read
    */
   private FileContent content(DocumentFileService service,
                               String documentId,
@@ -180,6 +184,9 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
       return content;
     } catch (ObjectNotFoundException e) {
       throw new DocumentRefusedException(DocumentRefusalReason.NOT_FOUND, name);
+    } catch (DocumentContentRefusedException e) {
+      // The space's own refusal, which Documents logged when it refused: no failure of the read
+      throw new DocumentRefusedException(DocumentRefusalReason.KEPT_INSIDE, name);
     } catch (RuntimeException e) {
       LOG.warn("The content of document {} could not be read for user {} to be attached to a draft", documentId, username, e);
       throw new DocumentRefusedException(DocumentRefusalReason.UNREADABLE, name);
