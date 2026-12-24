@@ -230,9 +230,10 @@ export default {
     },
   },
   created() {
-    this.$root.$on('email-detail-drawer-closed', () => {
-      this.expandedHeader = false;
-    });
+    this.$root.$on('email-detail-drawer-closed', this.onReaderClosed);
+  },
+  beforeDestroy() {
+    this.$root.$off('email-detail-drawer-closed', this.onReaderClosed);
   },
   props: {
     email: {
@@ -479,6 +480,14 @@ export default {
     },
     toggleDetails() {
       this.expandedHeader = !this.expandedHeader;
+    },
+    /**
+     * Folds the recipients' detail back when the reader closed.
+     *
+     * @returns {void}
+     */
+    onReaderClosed() {
+      this.expandedHeader = false;
     },
     // The optimistic flip and the service call are centralized in the mailbox
     // drawer's handler, which also rolls this very object back (through the
