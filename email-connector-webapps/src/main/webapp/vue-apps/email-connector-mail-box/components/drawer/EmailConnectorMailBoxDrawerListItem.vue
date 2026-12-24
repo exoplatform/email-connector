@@ -722,14 +722,14 @@ export default {
       return !this.isMobile && !this.selectMode;
     },
     /**
-     * The width the date's slot keeps so the actions laid over it fit: 26px per button,
-     * the star's box at its 16px (the favorite toggle's icon size + 10), the menu's and,
-     * where offered, Archive's and Delete's.
+     * The width the date's slot keeps so the actions laid over it fit: 36px for the menu's
+     * button and, where offered, 26px each for Archive's and Delete's, the star's box at
+     * its 16px (the favorite toggle's icon size + 10).
      *
      * @returns {String} the CSS width
      */
     rowActionsWidth() {
-      return this.showQuickActions ? '78px' : '26px';
+      return this.showQuickActions ? '88px' : '36px';
     },
     /**
      * Whether the actions stand in the date's place right now: while the row is hovered,
