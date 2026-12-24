@@ -907,4 +907,20 @@ public class EmailBoxStorageTest {
     assertEquals(Map.of(), emailBoxStorage.getCachedEmailIds("user", MailFolder.INBOX, List.of()));
     verify(emailBoxDAO, times(1)).findCachedIdsByMailRemoteIds(anyString(), anyString(), anyList());
   }
-}
+}  /**
+   * The drafts that still wait are asked for 500 at a time, each once, and answered in
+   * the given order (EXO-98147). Mutants: the last page dropped; one read for all.
+   */
+  @Test
+  void theWaitingDraftsAreReadByPages() {
+    List<String> asked = java.util.stream.IntStream.range(0, 501).mapToObj(i -> "d-" + i).toList();
+    org.mockito.Mockito.when(emailBoxDAO.findUnscheduledDraftLocalIds("alice", MailFolder.DRAFTS, asked.subList(0, 500)))
+                       .thenReturn(List.of("d-7", "d-2"));
+    org.mockito.Mockito.when(emailBoxDAO.findUnscheduledDraftLocalIds("alice", MailFolder.DRAFTS, asked.subList(500, 501)))
+                       .thenReturn(List.of("d-500"));
+
+    assertEquals(List.of("d-2", "d-7", "d-500"), emailBoxStorage.getUnscheduledDraftIds("alice", asked));
+    assertEquals(List.of(), emailBoxStorage.getUnscheduledDraftIds("alice", List.of()));
+  }
+
+

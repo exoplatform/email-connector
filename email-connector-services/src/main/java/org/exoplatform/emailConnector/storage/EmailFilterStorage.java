@@ -443,7 +443,7 @@ public class EmailFilterStorage {
     }
     try {
       return JsonUtils.fromJsonString(agentOutput, Map.class).get(DRAFT_OUTPUT) instanceof String draftLocalId ? draftLocalId : null;
-    } catch (RuntimeException e) {
+    } catch (Exception e) { // NOSONAR JsonUtils throws Jackson's checked exception undeclared
       LOG.debug("The output of a mail filter's assistant can't be read: it names no draft", e);
       return null;
     }
