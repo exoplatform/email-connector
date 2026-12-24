@@ -39,16 +39,16 @@ extensionRegistry.registerExtension('ai-agent', 'tool-confirm', {
 }));
 
 /**
- * The "React to incoming mail" link of the automation form, under the events an
- * automation can run on: an incoming mail is none of them, the user's email filters
- * react to it (EXO-98146).
+ * The mail icon in the header of the automation form, which opens the email filters:
+ * no automation runs on an incoming mail, the user's email filters react to it
+ * (EXO-98146).
  * Registered through the AI add-on's extension point, app 'ai-agent', type
- * 'schedule-event-link'; shown to a user whose own mailbox is connected.
+ * 'schedule-form-action'; shown to a user whose own mailbox is connected.
  */
-extensionRegistry.registerExtension('ai-agent', 'schedule-event-link', {
+extensionRegistry.registerExtension('ai-agent', 'schedule-form-action', {
   id: 'email-filters',
   rank: 10,
-  labelKey: 'AiAgentChat.schedules.form.incomingMail',
+  labelKey: 'AiAgentChat.schedules.form.mailFilters',
   icon: 'fa-envelope',
   isEnabled: isMailboxConnected,
   open: openFilters,
@@ -59,7 +59,7 @@ extensionRegistry.registerExtension('ai-agent', 'schedule-event-link', {
  * or disconnected while the page is open.
  *
  * @returns {Promise<boolean>} whether it is; rejected when the read fails, and the form
- *          then hides the link
+ *          then hides the icon
  */
 async function isMailboxConnected() {
   return !!(await getUserEmailSetting())?.connected;
