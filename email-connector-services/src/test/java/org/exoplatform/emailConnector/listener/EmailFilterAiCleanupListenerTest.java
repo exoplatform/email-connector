@@ -21,20 +21,26 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 
+import java.lang.reflect.Method;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.annotation.Order;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import org.exoplatform.emailConnector.event.EmailAccountChangedEvent;
 import org.exoplatform.emailConnector.event.EmailBoxCleanupEvent;
 import org.exoplatform.emailConnector.service.EmailFilterService;
 
 /**
  * A disconnected or rebound mailbox is told to the AI side of the mail filters, which
- * revokes the rules' standing approvals (EXO-90956), once the disconnection is written.
+ * revokes the rules' standing approvals (EXO-90956), when the disconnection ends.
  */
 @ExtendWith(MockitoExtension.class)
 class EmailFilterAiCleanupListenerTest {
@@ -57,18 +63,24 @@ class EmailFilterAiCleanupListenerTest {
   }
 
   /**
-   * The framework calls the handler: once the disconnection commits, and on a rebind,
-   * which has no transaction. Mutant: the annotation removed, which no call by hand can
-   * kill, so the annotation is read here.
+   * The framework calls the two handlers, with the same wiring: when the disconnection or
+   * the connection to another account ends, and at once when there is no transaction.
+   * Mutant: an annotation removed or changed, which no call by hand can kill, so the
+   * annotations are read here.
    *
    * @throws Exception never
    */
   @Test
-  void theHandlerIsWiredAfterCommitWithAFallback() throws Exception {
-    TransactionalEventListener wiring = EmailFilterAiCleanupListener.class.getMethod("handleEmailBoxCleanup", EmailBoxCleanupEvent.class)
-                                                                          .getAnnotation(TransactionalEventListener.class);
-    assertNotNull(wiring, "the framework calls it");
-    assertEquals(TransactionPhase.AFTER_COMMIT, wiring.phase());
-    assertTrue(wiring.fallbackExecution(), "a rebind has no transaction");
+  void theHandlersAreWiredOnCompletionWithAFallback() throws Exception {
+    for (Method handler : new Method[] {
+        EmailFilterAiCleanupListener.class.getMethod("handleEmailBoxCleanup", EmailBoxCleanupEvent.class),
+        EmailFilterAiCleanupListener.class.getMethod("handleEmailAccountChanged", EmailAccountChangedEvent.class) }) {
+      TransactionalEventListener wiring = handler.getAnnotation(TransactionalEventListener.class);
+      assertNotNull(wiring, "the framework calls it");
+      assertEquals(TransactionPhase.AFTER_COMPLETION, wiring.phase());
+      assertTrue(wiring.fallbackExecution(), "it runs with no transaction too");
+      assertEquals(Propagation.NOT_SUPPORTED, handler.getAnnotation(Transactional.class).propagation());
+      assertEquals(EmailFilterAiCleanupListener.APPROVALS_ORDER, handler.getAnnotation(Order.class).value());
+    }
   }
 }
