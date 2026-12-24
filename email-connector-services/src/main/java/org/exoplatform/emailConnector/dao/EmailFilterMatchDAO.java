@@ -119,6 +119,22 @@ public interface EmailFilterMatchDAO extends JpaRepository<EmailFilterMatchEntit
   String agentStatus, Pageable pageable);
 
   /**
+   * What the assistant's runs on a user's latest matches did, newest match first: the
+   * read that finds the reply drafts they prepared (EXO-98147). The outputs alone, never
+   * searched: Oracle compares no CLOB.
+   *
+   * @param userId the owner
+   * @param agentStatus the status, {@code DONE}
+   * @param pageable how many
+   * @return the outputs, as JSON
+   */
+  @Query("SELECT fm.agentOutput FROM EmailFilterMatchEntity fm WHERE fm.userId = :userId AND fm.agentStatus = :agentStatus"
+      + " AND fm.agentOutput IS NOT NULL ORDER BY fm.matchedDate DESC, fm.id DESC")
+  List<String> findLatestAgentOutputs(@Param("userId")
+  String userId, @Param("agentStatus")
+  String agentStatus, Pageable pageable);
+
+  /**
    * Every user's matches in some assistant statuses, by id, after a given one: the
    * startup sweep's read, which pages by id so that a match it could not release is not
    * read again.

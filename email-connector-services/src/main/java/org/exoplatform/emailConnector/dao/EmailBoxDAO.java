@@ -125,6 +125,23 @@ public interface EmailBoxDAO extends JpaRepository<EmailBoxEntity, Long> {
   String folder);
 
   /**
+   * Which of some drafts still wait in the user's Drafts folder: a draft sent or deleted
+   * is no longer there, and a scheduled one is left out (see {@link #NOT_SCHEDULED})
+   * (EXO-98147).
+   *
+   * @param userId the mailbox owner
+   * @param folder the folder discriminator, {@code MailFolder.DRAFTS}
+   * @param draftLocalIds the drafts' handles, never empty
+   * @return the handles of those that wait there
+   */
+  @Query("SELECT email.draftLocalId FROM EmailBoxEntity email WHERE email.userId = :userId AND email.folder = :folder"
+      + " AND email.draftLocalId IN :draftLocalIds AND " + NOT_SCHEDULED)
+  List<String> findUnscheduledDraftLocalIds(@Param("userId")
+  String userId, @Param("folder")
+  String folder, @Param("draftLocalIds")
+  Collection<String> draftLocalIds);
+
+  /**
    * Some of a user's rows by id, for the "Scheduled" view to show what each scheduled
    * draft says. Owner-scoped: an id that is not the user's answers nothing. The
    * attachments are fetched with the rows, like every other read the listing mapper is

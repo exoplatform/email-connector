@@ -246,6 +246,22 @@ public class EmailBoxStorage {
   }
 
   /**
+   * Which of some drafts still wait in the user's Drafts folder, neither sent, deleted
+   * nor scheduled (EXO-98147).
+   *
+   * @param userId the mailbox owner
+   * @param draftLocalIds the drafts' handles
+   * @return the handles of those that wait there, in the given order
+   */
+  public List<String> getUnscheduledDraftIds(String userId, Collection<String> draftLocalIds) {
+    if (draftLocalIds == null || draftLocalIds.isEmpty()) {
+      return List.of();
+    }
+    Set<String> waiting = new HashSet<>(emailBoxDao.findUnscheduledDraftLocalIds(userId, MailFolder.DRAFTS, draftLocalIds));
+    return draftLocalIds.stream().distinct().filter(waiting::contains).toList();
+  }
+
+  /**
    * A draft by the composer's own handle on it, loaded in full (body and
    * recipients) because every caller either resumes it in the composer or rebuilds
    * the MIME message from it.
