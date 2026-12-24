@@ -40,7 +40,7 @@ export const SCHEDULED_ACTIONS = {
   sendAgain: { icon: 'fa-redo', label: 'emailConnector.mailBox.scheduled.action.sendAgain' },
   cancel: { icon: 'fa-ban', label: 'emailConnector.mailBox.scheduled.action.cancel' },
   moveToDrafts: { icon: 'fa-file-alt', label: 'emailConnector.mailBox.scheduled.action.moveToDrafts' },
-  discard: { icon: 'fa-trash', label: 'emailConnector.mailBox.scheduled.action.discard' },
+  discard: { icon: 'fa-trash', iconClass: 'error--text', label: 'emailConnector.mailBox.scheduled.action.discard' },
 };
 
 /** How many scheduled mails the view reads per page. */

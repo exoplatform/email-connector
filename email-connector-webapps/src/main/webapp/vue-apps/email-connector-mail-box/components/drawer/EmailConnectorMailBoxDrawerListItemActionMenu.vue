@@ -30,9 +30,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <v-btn
           v-bind="attrs"
           class="pa-0"
-          width="26"
-          min-width="26"
-          height="26"
+          width="36"
+          min-width="36"
+          height="36"
           :title="$t('emailConnector.mailBox.list.drawer.options.tooltip')"
           icon
           v-on="on"
@@ -40,7 +40,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           @keydown.enter.stop
           @keydown.space.stop>
           <v-icon
-            size="16"
+            size="20"
             class="text-light-color">
             fa-ellipsis-v
           </v-icon>

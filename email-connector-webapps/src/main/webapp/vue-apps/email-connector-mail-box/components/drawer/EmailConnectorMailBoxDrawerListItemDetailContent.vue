@@ -126,7 +126,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               class="scheduled-mail-action"
               @click="$emit('scheduled-action', action.name)">
               <v-list-item-icon class="me-2 my-auto">
-                <v-icon size="14" class="icon-default-color">{{ action.icon }}</v-icon>
+                <v-icon size="20" :class="action.iconClass">{{ action.icon }}</v-icon>
               </v-list-item-icon>
               <v-list-item-title>{{ action.label }}</v-list-item-title>
             </v-list-item>
@@ -357,7 +357,7 @@ export default {
         return [];
       }
       return this.$emailConnectorMailBoxService.scheduledActions(this.scheduledRow)
-        .map(name => ({ name, icon: SCHEDULED_ACTIONS[name].icon, label: this.$t(SCHEDULED_ACTIONS[name].label) }));
+        .map(name => ({ name, icon: SCHEDULED_ACTIONS[name].icon, iconClass: SCHEDULED_ACTIONS[name].iconClass || 'icon-default-color', label: this.$t(SCHEDULED_ACTIONS[name].label) }));
     },
     receivedDate() {
       return this.$emailConnectorMailBoxService.formatDateString(this.email.receivedDate, this.$t('emailConnector.mailBox.list.drawer.yesterday'));

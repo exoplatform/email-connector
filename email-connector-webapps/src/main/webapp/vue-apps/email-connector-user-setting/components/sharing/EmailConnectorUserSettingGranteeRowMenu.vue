@@ -27,7 +27,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         v-bind="attrs"
         icon
         v-on="on">
-        <v-icon size="14" class="icon-default-color">fa-ellipsis-v</v-icon>
+        <v-icon size="20" class="icon-default-color">fa-ellipsis-v</v-icon>
       </v-btn>
     </template>
     <v-list dense>
