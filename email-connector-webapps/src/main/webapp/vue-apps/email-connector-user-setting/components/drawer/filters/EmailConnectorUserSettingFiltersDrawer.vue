@@ -23,7 +23,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
        no copy -- with the state the server is in and its one action; eXo's are read from
        eXo, so a server that cannot be reached never hides them. Opened by the root event
        OPEN_FILTERS_DRAWER_EVENT from the Settings row, and from the mailbox's "Create a
-       filter from this mail" with the rule it suggests. -->
+       filter from this mail" with the rule it suggests; by the document event
+       OPEN_FILTERS_DRAWER_DOCUMENT_EVENT from another app of the page. -->
   <div>
     <exo-drawer
       id="userSettingFiltersDrawer"
