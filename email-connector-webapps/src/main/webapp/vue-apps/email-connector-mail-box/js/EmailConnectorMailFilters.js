@@ -64,6 +64,9 @@ let waitingSuggestionsRead = null;
 /** The read owed after the one on its way, shared by every caller that forced one meanwhile. */
 let waitingSuggestionsNextRead = null;
 
+/** Whether the waiting suggestions were read once: before that, nothing on screen can be out of date. */
+let waitingSuggestionsKnown = false;
+
 /** The document event telling every view of the page that a request of the user's was decided (EXO-98147). */
 const DECIDED_EVENT = 'ai-proposals-changed';
 
@@ -110,6 +113,7 @@ export function refreshWaitingSuggestions(force) {
       waitingSuggestions.mailHeaderIds = (ids || []).reduce((known, id) => ({ ...known, [id]: (known[id] || 0) + 1 }), {});
       waitingSuggestions.mails = mails || [];
       waitingSuggestions.failed = false;
+      waitingSuggestionsKnown = true;
     })
     .catch(error => {
       if (error?.status === 403 || error?.status === 404) {
@@ -125,6 +129,18 @@ export function refreshWaitingSuggestions(force) {
       waitingSuggestionsRead = null;
     });
   return waitingSuggestionsRead;
+}
+
+/**
+ * Reads the waiting suggestions again after a decision made outside the mailbox, once
+ * they were read or while they are (EXO-98147). Before that, nothing is read: a user
+ * without a connected mailbox would be refused, and a refusal stands until the page is
+ * loaded again.
+ *
+ * @returns {Promise<void>} resolved once read, or at once when not needed
+ */
+export function refreshKnownWaitingSuggestions() {
+  return waitingSuggestionsKnown || waitingSuggestionsRead ? refreshWaitingSuggestions(true) : Promise.resolve();
 }
 
 /**

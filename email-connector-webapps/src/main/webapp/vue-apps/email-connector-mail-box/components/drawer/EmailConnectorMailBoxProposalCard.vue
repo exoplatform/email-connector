@@ -321,7 +321,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { FILTER_PROPOSAL_EXTENSION } from '../../../email-connector-user-setting/js/EmailConnectorFilters.js';
-import { tellSuggestionDecided } from '../../js/EmailConnectorMailFilters.js';
+import { refreshWaitingSuggestions, tellSuggestionDecided } from '../../js/EmailConnectorMailFilters.js';
 import { SHOWN_PER_GROUP, addressOf, domainOf, isExternalAddress, ownerAddress, projectName, proposalTargets } from '../../js/EmailConnectorProposalTargets.js';
 
 /** An argument naming a space by its id, as the platform's tools name them. */
@@ -962,9 +962,11 @@ export default {
         })
         .catch(error => {
           this.error = this.reason(error?.code || error?.message);
-          // decided or gone meanwhile (another tab, a new run): read the panel again
+          // decided or gone meanwhile (another tab, a new run): read the panel, the
+          // mailbox's markers and its count again
           if (error?.status === 409 || error?.status === 404) {
             this.$emit('refresh');
+            refreshWaitingSuggestions(true);
             tellSuggestionDecided();
           }
           return null;
