@@ -195,10 +195,9 @@ document.addEventListener('open-email-forwarding', () => {
 });
 
 /*
- * Opens the filters drawer on its list, from anywhere in the platform: the "React to
- * incoming mail" link of the AI assistant's automation form uses it (EXO-98146) -- the
- * drawer the Settings row opens, mounted in this app, without opening the mailbox
- * behind it.
+ * Opens the filters drawer on its list, from anywhere in the platform: the mail icon
+ * of the AI assistant's automation form uses it (EXO-98146) -- the drawer the Settings
+ * row opens, mounted in this app, without opening the mailbox behind it.
  */
 document.addEventListener('open-email-filters', () => {
   window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {filters: true}));
