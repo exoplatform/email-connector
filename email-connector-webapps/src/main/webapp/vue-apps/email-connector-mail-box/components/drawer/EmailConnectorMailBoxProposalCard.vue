@@ -321,6 +321,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { FILTER_PROPOSAL_EXTENSION } from '../../../email-connector-user-setting/js/EmailConnectorFilters.js';
+import { tellSuggestionDecided } from '../../js/EmailConnectorMailFilters.js';
 import { SHOWN_PER_GROUP, addressOf, domainOf, isExternalAddress, ownerAddress, projectName, proposalTargets } from '../../js/EmailConnectorProposalTargets.js';
 
 /** An argument naming a space by its id, as the platform's tools name them. */
@@ -941,7 +942,8 @@ export default {
       return code || this.$t('emailConnector.mailBox.automations.proposal.error.generic');
     },
     /**
-     * Runs a decision and hands the proposal it answers to the panel.
+     * Runs a decision, hands the proposal it answers to the panel and tells the page,
+     * whose other views list what waits (EXO-98147).
      *
      * @param {String} kind - approve, reject or handover
      * @param {Function} request - the decision, answering the proposal
@@ -955,6 +957,7 @@ export default {
           if (updated?.id) {
             this.$emit('updated', updated);
           }
+          tellSuggestionDecided();
           return updated;
         })
         .catch(error => {
@@ -962,6 +965,7 @@ export default {
           // decided or gone meanwhile (another tab, a new run): read the panel again
           if (error?.status === 409 || error?.status === 404) {
             this.$emit('refresh');
+            tellSuggestionDecided();
           }
           return null;
         })

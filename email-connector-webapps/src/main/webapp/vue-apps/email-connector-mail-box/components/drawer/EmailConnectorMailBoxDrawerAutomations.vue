@@ -266,7 +266,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { FILTER_OUTCOME_EXTENSION, filtersMessage } from '../../../email-connector-user-setting/js/EmailConnectorFilters.js';
-import { isOwnMailboxMail, isSuggestionsViewListed } from '../../js/EmailConnectorMailFilters.js';
+import { isOwnMailboxMail, isSuggestionsViewListed, onDecidedOutsideMailbox } from '../../js/EmailConnectorMailFilters.js';
 
 /** The assistant statuses after which it runs again only when asked. */
 const TERMINAL = ['DONE', 'FAILED', 'SKIPPED_CAP', 'SKIPPED_SPAM', 'SKIPPED_DISABLED'];
@@ -534,6 +534,11 @@ export default {
   created() {
     this.outcomeExtensions = extensionRegistry.loadExtensions(FILTER_OUTCOME_EXTENSION.app, FILTER_OUTCOME_EXTENSION.type) || [];
     this.collapsedChoice = this.storedCollapsed();
+    // A suggestion decided in EVA's Alerts or in a conversation, this mail open meanwhile.
+    this.stopListeningToDecisions = onDecidedOutsideMailbox(this.read);
+  },
+  beforeDestroy() {
+    this.stopListeningToDecisions();
   },
   methods: {
     /**
@@ -567,13 +572,14 @@ export default {
     /**
      * Reads what the rules did to each mail the panel asks about: one request per mail,
      * {@link READ_CONCURRENCY} at a time. A mail whose read is refused shows nothing; an
-     * answer that comes back after the panel moved on to other mails is dropped.
+     * answer that comes back after the panel moved on to other mails, or after a later
+     * read started, is dropped.
      *
      * @returns {Promise<void>} resolved once every mail is read
      */
     read() {
       this.error = null;
-      const key = this.sourceKey;
+      const readId = this.lastReadId = (this.lastReadId || 0) + 1;
       const sources = this.sources;
       if (!sources.length) {
         this.groups = [];
@@ -593,7 +599,7 @@ export default {
       };
       const workers = Array.from({ length: Math.min(READ_CONCURRENCY, groups.length) }, worker);
       return Promise.all(workers).then(() => {
-        if (this.sourceKey === key) {
+        if (this.lastReadId === readId) {
           this.groups = groups;
         }
       });

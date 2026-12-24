@@ -415,7 +415,7 @@ import emailDragMixin from '../../js/EmailConnectorMailBoxEmailDragMixin.js';
 import columnWidthsMixin, { DEFAULT_LIST_WIDTH_PX } from '../../js/EmailConnectorMailBoxColumnWidths.js';
 import advancedSearchMixin from '../../js/EmailConnectorMailBoxAdvancedSearchMixin.js';
 import { listedRowMatches } from '../../js/EmailConnectorMailBoxSearchCriteria.js';
-import { refreshWaitingSuggestions, waitingSuggestionMails, waitingSuggestionTotal } from '../../js/EmailConnectorMailFilters.js';
+import { onDecidedOutsideMailbox, refreshWaitingSuggestions, waitingSuggestionMails, waitingSuggestionTotal } from '../../js/EmailConnectorMailFilters.js';
 import { SENDER_LOGO_FOUND_EVENT, SENDER_ROWS_VERIFIED_EVENT, markSenderRowsVerified, refreshSenderDomain } from '../../js/EmailConnectorSenderAvatars.js';
 
 // The drawer's width in its narrow layout: exo-drawer's own default, which is also the
@@ -801,6 +801,10 @@ export default {
       }
     };
     document.addEventListener('email-favorite-status-changed', this.onFavoriteStatusChangedOutside);
+    // A suggestion decided in EVA's Alerts or in a conversation: the rows' markers, the
+    // Suggestions view and its count follow (EXO-98147). A closed mailbox reads them too,
+    // since the next opening may reuse a read up to a minute old.
+    this.stopListeningToDecisions = onDecidedOutsideMailbox(() => refreshWaitingSuggestions(true));
     this.$root.$on('switch-folder', this.onSwitchFolder);
     // A share accepted, declined or left from the settings' drawer, opened over the
     // mailbox by the switcher's "Manage shared mailboxes": the switcher follows, and a
@@ -1063,6 +1067,7 @@ export default {
     this.$root.$off('retry-email-read', this.onRetryEmailRead);
     document.removeEventListener('refresh-user-email-setting', this.onRefreshUserEmailSetting);
     document.removeEventListener('email-favorite-status-changed', this.onFavoriteStatusChangedOutside);
+    this.stopListeningToDecisions();
     this.$root.$off('refresh-email-box', this.onRefreshEmailBox);
     this.$root.$off('email-sent', this.onEmailSent);
     this.$root.$off('email-detail-drawer-closed', this.onEmailDetailDrawerClosed);
