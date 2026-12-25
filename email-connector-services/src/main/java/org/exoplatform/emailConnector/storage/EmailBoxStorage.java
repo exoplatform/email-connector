@@ -129,6 +129,9 @@ public class EmailBoxStorage {
 
   private static final Log    LOG                          = ExoLogger.getLogger(EmailBoxStorage.class);
 
+  /** How many drafts one read names at most: Oracle takes 1000 values in an IN list. */
+  private static final int    MAX_DRAFTS_PER_QUERY         = 500;
+
   /**
    * How many unread-row ids go into one category lookup of
    * {@link #getUnreadInboxCategoryIds}: bounded so the {@code IN} list social builds
@@ -243,6 +246,28 @@ public class EmailBoxStorage {
       email.setFolder(folder);
       return email;
     }).toList();
+  }
+
+  /**
+   * Which of some drafts still wait in the user's Drafts folder, neither sent, deleted
+   * nor scheduled (EXO-98147).
+   *
+   * @param userId the mailbox owner
+   * @param draftLocalIds the drafts' handles
+   * @return the handles of those that wait there, in the given order
+   */
+  public List<String> getUnscheduledDraftIds(String userId, Collection<String> draftLocalIds) {
+    if (draftLocalIds == null || draftLocalIds.isEmpty()) {
+      return List.of();
+    }
+    List<String> asked = draftLocalIds.stream().distinct().toList();
+    Set<String> waiting = new HashSet<>();
+    for (int from = 0; from < asked.size(); from += MAX_DRAFTS_PER_QUERY) {
+      waiting.addAll(emailBoxDao.findUnscheduledDraftLocalIds(userId,
+                                                              MailFolder.DRAFTS,
+                                                              asked.subList(from, Math.min(asked.size(), from + MAX_DRAFTS_PER_QUERY))));
+    }
+    return asked.stream().filter(waiting::contains).toList();
   }
 
   /**

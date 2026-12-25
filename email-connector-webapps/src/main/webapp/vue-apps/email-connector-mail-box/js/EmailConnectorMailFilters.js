@@ -61,6 +61,18 @@ let waitingSuggestionsReadAt = 0;
 /** The read on its way, shared by every caller while it is. */
 let waitingSuggestionsRead = null;
 
+/** The read owed after the one on its way, shared by every caller that forced one meanwhile. */
+let waitingSuggestionsNextRead = null;
+
+/** Whether the waiting suggestions were read once: before that, nothing on screen can be out of date. */
+let waitingSuggestionsKnown = false;
+
+/** The document event telling every view of the page that a request of the user's was decided (EXO-98147). */
+const DECIDED_EVENT = 'ai-proposals-changed';
+
+/** How the mailbox names itself in that event, so that it doesn't answer its own. */
+const DECIDED_SOURCE = 'mailbox';
+
 /** Whether the server said the feature is not there for this user: no read is made again. */
 let waitingSuggestionsUnavailable = false;
 
@@ -69,7 +81,9 @@ let waitingSuggestionsUnavailable = false;
  * a minute unless forced: two requests for the whole mailbox, whatever the rows -- the
  * Message-IDs the rows are marked by, and the mails the "Suggestions" view lists
  * (EXO-90851). A read that fails keeps what was known and says it failed; one the server
- * refuses (the feature off, no mailbox connected) empties it and is not made again.
+ * refuses (the feature off, no mailbox connected) empties it and is not made again. A
+ * forced read asked for while another is on its way is made once that one ends, since it
+ * may have been answered before the decision (EXO-98147).
  *
  * @param {boolean} [force] - true to read even within the minute, after a decision
  * @returns {Promise<void>} resolved once read, or at once when not needed
@@ -79,7 +93,14 @@ export function refreshWaitingSuggestions(force) {
     return Promise.resolve();
   }
   if (waitingSuggestionsRead) {
-    return waitingSuggestionsRead;
+    if (!force) {
+      return waitingSuggestionsRead;
+    }
+    waitingSuggestionsNextRead = waitingSuggestionsNextRead || waitingSuggestionsRead.then(() => {
+      waitingSuggestionsNextRead = null;
+      return refreshWaitingSuggestions(true);
+    });
+    return waitingSuggestionsNextRead;
   }
   if (!force && Date.now() - waitingSuggestionsReadAt < WAITING_SUGGESTIONS_TTL) {
     return Promise.resolve();
@@ -92,6 +113,7 @@ export function refreshWaitingSuggestions(force) {
       waitingSuggestions.mailHeaderIds = (ids || []).reduce((known, id) => ({ ...known, [id]: (known[id] || 0) + 1 }), {});
       waitingSuggestions.mails = mails || [];
       waitingSuggestions.failed = false;
+      waitingSuggestionsKnown = true;
     })
     .catch(error => {
       if (error?.status === 403 || error?.status === 404) {
@@ -107,6 +129,45 @@ export function refreshWaitingSuggestions(force) {
       waitingSuggestionsRead = null;
     });
   return waitingSuggestionsRead;
+}
+
+/**
+ * Reads the waiting suggestions again after a decision made outside the mailbox, once
+ * they were read or while they are (EXO-98147). Before that, nothing is read: a user
+ * without a connected mailbox would be refused, and a refusal stands until the page is
+ * loaded again.
+ *
+ * @returns {Promise<void>} resolved once read, or at once when not needed
+ */
+export function refreshKnownWaitingSuggestions() {
+  return waitingSuggestionsKnown || waitingSuggestionsRead ? refreshWaitingSuggestions(true) : Promise.resolve();
+}
+
+/**
+ * Tells the page that a suggestion was decided in the mailbox: EVA's Alerts and the
+ * cards of a conversation read what waits again (EXO-98147).
+ *
+ * @returns {void}
+ */
+export function tellSuggestionDecided() {
+  document.dispatchEvent(new CustomEvent(DECIDED_EVENT, { detail: { source: DECIDED_SOURCE } }));
+}
+
+/**
+ * Calls back each time a request of the user's is decided outside the mailbox: in EVA's
+ * Alerts, or on a card in a conversation (EXO-98147).
+ *
+ * @param {Function} callback - what to do then
+ * @returns {Function} stops listening
+ */
+export function onDecidedOutsideMailbox(callback) {
+  const listener = event => {
+    if (event?.detail?.source !== DECIDED_SOURCE) {
+      callback();
+    }
+  };
+  document.addEventListener(DECIDED_EVENT, listener);
+  return () => document.removeEventListener(DECIDED_EVENT, listener);
 }
 
 /**

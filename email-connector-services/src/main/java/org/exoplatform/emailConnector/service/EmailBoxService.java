@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -12593,6 +12594,19 @@ public class EmailBoxService {
     } catch (Exception e) {
       LOG.warn("Email sent but its local draft row could not be removed for user {}", username, e);
     }
+  }
+
+  /**
+   * Which of some of a user's drafts still wait in their Drafts folder: neither sent,
+   * deleted nor scheduled (EXO-98147). A system read of the user's own rows, for the
+   * server's own callers: it checks no right on the mailbox and connects to none.
+   *
+   * @param username the mailbox owner
+   * @param draftLocalIds the drafts' handles
+   * @return the handles of those that wait there, in the given order
+   */
+  public List<String> listWaitingDrafts(String username, Collection<String> draftLocalIds) {
+    return emailBoxStorage.getUnscheduledDraftIds(username, draftLocalIds);
   }
 
   /**

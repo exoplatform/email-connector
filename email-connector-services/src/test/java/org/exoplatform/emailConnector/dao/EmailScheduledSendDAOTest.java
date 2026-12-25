@@ -404,6 +404,28 @@ public class EmailScheduledSendDAOTest {
   }
 
   /**
+   * Of some drafts, those that still wait in the owner's Drafts folder (EXO-98147): a
+   * scheduled one, one moved to the trash, one gone and another user's are left out.
+   * Mutants: the folder, the owner or the schedule left out.
+   */
+  @Test
+  void theWaitingDraftsLeaveOutTheScheduledAndTheDeleted() {
+    draft("alice", "ready");
+    dao.saveAndFlush(row(draft("alice", "scheduled"), ScheduledSendStatus.SCHEDULED, in(60)));
+    EmailBoxEntity trashed = draft("alice", "trashed");
+    trashed.setFolder(MailFolder.TRASH);
+    emailBoxDAO.saveAndFlush(trashed);
+    draft("alice", "not asked");
+    draft("bob", "bobs");
+    entityManager.clear();
+
+    assertEquals(List.of("ready"),
+                 emailBoxDAO.findUnscheduledDraftLocalIds("alice",
+                                                          MailFolder.DRAFTS,
+                                                          List.of("ready", "scheduled", "trashed", "bobs", "gone")));
+  }
+
+  /**
    * Stores a row already being sent by a node since an instant.
    *
    * @param draft its draft

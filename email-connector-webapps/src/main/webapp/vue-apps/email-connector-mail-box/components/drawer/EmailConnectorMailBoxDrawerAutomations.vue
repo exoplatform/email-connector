@@ -266,7 +266,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { FILTER_OUTCOME_EXTENSION, filtersMessage } from '../../../email-connector-user-setting/js/EmailConnectorFilters.js';
-import { isOwnMailboxMail, isSuggestionsViewListed } from '../../js/EmailConnectorMailFilters.js';
+import { isOwnMailboxMail, isSuggestionsViewListed, onDecidedOutsideMailbox } from '../../js/EmailConnectorMailFilters.js';
 
 /** The assistant statuses after which it runs again only when asked. */
 const TERMINAL = ['DONE', 'FAILED', 'SKIPPED_CAP', 'SKIPPED_SPAM', 'SKIPPED_DISABLED'];
@@ -534,6 +534,11 @@ export default {
   created() {
     this.outcomeExtensions = extensionRegistry.loadExtensions(FILTER_OUTCOME_EXTENSION.app, FILTER_OUTCOME_EXTENSION.type) || [];
     this.collapsedChoice = this.storedCollapsed();
+    // A suggestion decided in EVA's Alerts or in a conversation, this mail open meanwhile.
+    this.stopListeningToDecisions = onDecidedOutsideMailbox(this.read);
+  },
+  beforeDestroy() {
+    this.stopListeningToDecisions();
   },
   methods: {
     /**
@@ -566,19 +571,23 @@ export default {
     },
     /**
      * Reads what the rules did to each mail the panel asks about: one request per mail,
-     * {@link READ_CONCURRENCY} at a time. A mail whose read is refused shows nothing; an
-     * answer that comes back after the panel moved on to other mails is dropped.
+     * {@link READ_CONCURRENCY} at a time. A mail whose read is refused shows nothing; one
+     * whose read fails otherwise keeps what the panel already showed of it. An answer
+     * that comes back after the panel moved on to other mails, or after a later read
+     * started, is dropped.
      *
      * @returns {Promise<void>} resolved once every mail is read
      */
     read() {
       this.error = null;
-      const key = this.sourceKey;
+      const readId = this.lastReadId = (this.lastReadId || 0) + 1;
       const sources = this.sources;
       if (!sources.length) {
+        this.readUnderWay = false;
         this.groups = [];
         return Promise.resolve();
       }
+      this.readUnderWay = true;
       const groups = sources.map(source => ({ key: String(source.id), email: source, matches: [] }));
       let next = 0;
       const worker = () => {
@@ -588,15 +597,25 @@ export default {
         const group = groups[next++];
         return this.$emailConnectorUserSettingService.getMailAutomations(group.email.id)
           .then(matches => group.matches = matches || [])
-          .catch(() => group.matches = [])
+          .catch(error => group.matches = error?.status === 403 || error?.status === 404 ? [] : this.shownMatches(group.key))
           .then(worker);
       };
       const workers = Array.from({ length: Math.min(READ_CONCURRENCY, groups.length) }, worker);
       return Promise.all(workers).then(() => {
-        if (this.sourceKey === key) {
+        if (this.lastReadId === readId) {
+          this.readUnderWay = false;
           this.groups = groups;
         }
       });
+    },
+    /**
+     * What the panel shows of a mail.
+     *
+     * @param {String} key - the key of the mail's group
+     * @returns {Object[]} its matches, none when the panel doesn't show the mail
+     */
+    shownMatches(key) {
+      return this.groups.find(group => group.key === key)?.matches || [];
     },
     /**
      * How many suggestions of a group wait for the user.
@@ -636,7 +655,8 @@ export default {
       return this.$emailConnectorMailBoxService.formatDateString(email?.receivedDate, this.$t('emailConnector.mailBox.list.drawer.yesterday'));
     },
     /**
-     * Puts a match's new state in its group.
+     * Puts a match's new state in its group. A read under way may have been answered
+     * before that change: it is dropped for a new one.
      *
      * @param {Object} group - the group
      * @param {Function} update - given a match of the group, answers it as it now stands
@@ -646,6 +666,9 @@ export default {
       this.groups = this.groups.map(candidate => (candidate.key === group.key
         ? { ...candidate, matches: candidate.matches.map(update) }
         : candidate));
+      if (this.readUnderWay) {
+        this.read();
+      }
     },
     /**
      * Whether an action can be undone.

@@ -32,6 +32,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -47,6 +48,8 @@ import org.exoplatform.emailConnector.model.EmailFilterMatch;
 import org.exoplatform.emailConnector.model.EmailFilterMatchKey;
 import org.exoplatform.emailConnector.model.FilterAction;
 import org.exoplatform.emailConnector.model.ServerRule;
+import org.exoplatform.services.log.ExoLogger;
+import org.exoplatform.services.log.Log;
 
 import io.meeds.social.util.JsonUtils;
 
@@ -73,6 +76,12 @@ public class EmailFilterStorage {
 
   /** How many mails one read of their matches names at most: the IN list's size. */
   private static final int    MAILS_PER_QUERY    = 500;
+
+  /** The output of an assistant's run that names the reply draft it prepared. */
+  private static final String DRAFT_OUTPUT       = "draftLocalId";
+
+  /** The logger. */
+  private static final Log    LOG                = ExoLogger.getLogger(EmailFilterStorage.class);
 
   @Autowired
   private EmailFilterDAO      emailFilterDAO;
@@ -403,6 +412,41 @@ public class EmailFilterStorage {
                               .stream()
                               .map(EmailFilterStorage::toDto)
                               .toList();
+  }
+
+  /**
+   * The reply drafts the assistant prepared on a user's latest matches (EXO-98147),
+   * whatever became of them since.
+   *
+   * @param userId the owner
+   * @param limit how many matches are read
+   * @return the drafts' handles, the newest match's first
+   */
+  public List<String> getAgentDraftIds(String userId, int limit) {
+    return emailFilterMatchDAO.findLatestAgentOutputs(userId, EmailFilterMatch.AGENT_DONE, PageRequest.of(0, limit))
+                              .stream()
+                              .map(EmailFilterStorage::draftOf)
+                              .filter(StringUtils::isNotBlank)
+                              .distinct()
+                              .toList();
+  }
+
+  /**
+   * The reply draft an assistant's run prepared.
+   *
+   * @param agentOutput what the run did, as JSON
+   * @return the draft's handle, or null when it prepared none or can't be read
+   */
+  private static String draftOf(String agentOutput) {
+    if (!StringUtils.contains(agentOutput, DRAFT_OUTPUT)) {
+      return null;
+    }
+    try {
+      return JsonUtils.fromJsonString(agentOutput, Map.class).get(DRAFT_OUTPUT) instanceof String draftLocalId ? draftLocalId : null;
+    } catch (Exception e) { // NOSONAR JsonUtils throws Jackson's checked exception undeclared
+      LOG.debug("The output of a mail filter's assistant can't be read: it names no draft", e);
+      return null;
+    }
   }
 
   /**

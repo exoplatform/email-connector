@@ -308,6 +308,9 @@ public class EmailFilterService {
   /** The most lines a rule's log answers. */
   public static final int             MAX_LOG                    = 100;
 
+  /** How many of the owner's latest matches are looked at for the reply drafts they prepared (EXO-98147). */
+  public static final int             MAX_DRAFT_MATCHES          = 500;
+
   /** The most mails a preview shows. */
   public static final int             PREVIEW_SAMPLE             = 10;
 
@@ -1873,6 +1876,19 @@ public class EmailFilterService {
    */
   public List<EmailFilterMatch> listPendingAgentMatches(String username, int limit, long runningBefore) {
     return emailFilterStorage.getMatchesDueForAgent(username, new Date(runningBefore), Math.max(1, Math.min(limit, MAX_LOG)));
+  }
+
+  /**
+   * The reply drafts the owner's rules prepared that still wait in their Drafts folder:
+   * neither sent, deleted nor scheduled (EXO-98147). Looked for among the assistant's
+   * runs on the owner's latest {@value #MAX_DRAFT_MATCHES} matches. A system read for
+   * the AI side, of the owner's own rows, which connects to no mailbox.
+   *
+   * @param username the owner
+   * @return the drafts' handles, the newest match's first
+   */
+  public List<String> listReadyReplyDrafts(String username) {
+    return emailBoxService.listWaitingDrafts(username, emailFilterStorage.getAgentDraftIds(username, MAX_DRAFT_MATCHES));
   }
 
   /**

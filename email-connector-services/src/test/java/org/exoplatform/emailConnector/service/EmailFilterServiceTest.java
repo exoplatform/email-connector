@@ -2075,6 +2075,18 @@ public class EmailFilterServiceTest {
   }
 
   /**
+   * The reply drafts ready for the owner are the assistant's drafts that still wait in
+   * the Drafts folder (EXO-98147). Mutant: the assistant's drafts answered as they are.
+   */
+  @Test
+  void theReadyReplyDraftsAreTheAssistantsStillWaiting() {
+    when(emailFilterStorage.getAgentDraftIds(USERNAME, EmailFilterService.MAX_DRAFT_MATCHES)).thenReturn(List.of("d-2", "d-1"));
+    when(emailBoxService.listWaitingDrafts(USERNAME, List.of("d-2", "d-1"))).thenReturn(List.of("d-1"));
+
+    assertEquals(List.of("d-1"), service.listReadyReplyDrafts(USERNAME));
+  }
+
+  /**
    * The handler's read asks the storage for the waiting matches and the running ones
    * last written before the given date, bounded.
    */

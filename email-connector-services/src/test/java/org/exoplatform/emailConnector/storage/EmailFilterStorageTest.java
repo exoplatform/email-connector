@@ -114,6 +114,49 @@ public class EmailFilterStorageTest {
   }
 
   /**
+   * The reply drafts the assistant prepared are read from its finished runs on the
+   * owner's latest matches, newest first (EXO-98147): a run that prepared none, one not
+   * finished, one whose output can't be read and another user's are left out. Mutants:
+   * the owner, the status or the bound left out; the order reversed; the unreadable
+   * output not caught.
+   */
+  @Test
+  void theAssistantsDraftsAreReadFromItsLatestRuns() {
+    run("drafter", 1L, 1_000L, EmailFilterMatch.AGENT_DONE, "{\"draftLocalId\":\"d-1\"}");
+    run("drafter", 2L, 4_000L, EmailFilterMatch.AGENT_DONE, "{\"summary\":\"s\",\"draftLocalId\":\"d-2\"}");
+    run("drafter", 3L, 3_000L, EmailFilterMatch.AGENT_DONE, "{\"summary\":\"s\"}");
+    run("drafter", 4L, 5_000L, EmailFilterMatch.AGENT_DONE, "{\"draftLocalId\":");
+    run("drafter", 5L, 6_000L, EmailFilterMatch.AGENT_RUNNING, "{\"draftLocalId\":\"d-5\"}");
+    run("drafter", 6L, 7_000L, EmailFilterMatch.AGENT_DONE, null);
+    run("someone", 1L, 8_000L, EmailFilterMatch.AGENT_DONE, "{\"draftLocalId\":\"d-7\"}");
+
+    assertEquals(List.of("d-2", "d-1"), emailFilterStorage.getAgentDraftIds("drafter", 10));
+    assertEquals(List.of("d-2"), emailFilterStorage.getAgentDraftIds("drafter", 2), "the latest matches only");
+  }
+
+  /**
+   * Stores a match and what the assistant's run on it did.
+   *
+   * @param userId the owner
+   * @param filterId the rule
+   * @param matchedDate when it matched
+   * @param status the run's status
+   * @param output what the run did, as JSON
+   */
+  private void run(String userId, long filterId, long matchedDate, String status, String output) {
+    EmailFilterMatchEntity entity = new EmailFilterMatchEntity();
+    entity.setUserId(userId);
+    entity.setFilterId(filterId);
+    entity.setMailHeaderId("<run@acme.com>");
+    entity.setMailHeaderHash(EmailFilterStorage.hash("<run@acme.com>"));
+    entity.setMatchedDate(new Date(matchedDate));
+    entity.setCreatedDate(new Date(matchedDate));
+    entity.setAgentStatus(status);
+    entity.setAgentOutput(output);
+    emailFilterMatchDAO.saveAndFlush(entity);
+  }
+
+  /**
    * A second match of one rule on one mail is refused, and the pass keeps writing.
    */
   @Test
