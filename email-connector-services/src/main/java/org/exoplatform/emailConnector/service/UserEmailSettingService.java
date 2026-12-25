@@ -53,6 +53,7 @@ import org.exoplatform.commons.api.settings.data.Context;
 import org.exoplatform.commons.api.settings.data.Scope;
 import org.exoplatform.emailConnector.entity.UserEmailSettingEntity;
 import org.exoplatform.emailConnector.event.ContactBookReleaseEvent;
+import org.exoplatform.emailConnector.event.EmailAccountChangedEvent;
 import org.exoplatform.emailConnector.event.EmailBoxCleanupEvent;
 import org.exoplatform.emailConnector.event.EmailBoxSyncEvent;
 import org.exoplatform.emailConnector.event.EmailNotificationPreferencesChangedEvent;
@@ -209,10 +210,16 @@ public class UserEmailSettingService {
 
   /**
    * Connect user email setting.
+   * <p>
+   * The mail filters' approvals end with a connection of another account than the
+   * stored one, or with none stored, whatever {@code broadcast} says. The same account
+   * connected again keeps them, unless {@code broadcast} is true.
    *
    * @param userEmailSetting userEmailSetting to connect
    * @param username user connecting the user email setting
-   * @param broadcast broadcast event
+   * @param broadcast whether {@link EmailBoxCleanupEvent} is raised, for the cached
+   *          mail, the received shares, the contacts and the mail filters' approvals
+   *          of the previous mailbox
    * @throws IllegalAccessException if user is not allowed to connect email
    *           setting
    * @throws ManagedConnectionLockedException when managed mode governs the user
@@ -241,8 +248,16 @@ public class UserEmailSettingService {
     try {
       store = connectWithTypedCredentials(userEmailSetting,
                                           emailConnectorService.getEmailConnector(Long.parseLong(userEmailSetting.getEmailConnectorId())));
-      keepPreferences(userEmailSetting, preferencesToKeep(getStoredUserEmailSetting(username), username));
+      // Read before the write, which replaces it.
+      UserEmailSetting stored = getStoredUserEmailSetting(username);
+      keepPreferences(userEmailSetting, preferencesToKeep(stored, username));
       setUserEmailSetting(userEmailSetting, username, broadcast);
+      // With broadcast, the cleanup event tells the mail filters already.
+      if (!broadcast && !isConnectedAccount(stored,
+                                            Long.parseLong(userEmailSetting.getEmailConnectorId()),
+                                            userEmailSetting.getEmailAddress())) {
+        eventPublisher.publishEvent(new EmailAccountChangedEvent(username));
+      }
       // A connection the user makes is their own choice, even on the connector managed
       // mode had attached them to.
       markConnectedByManagedMode(username, false);
@@ -912,7 +927,8 @@ public class UserEmailSettingService {
    * <p>
    * Runs in its own transaction, as {@link #deleteUserEmailSetting(String)} does: the
    * {@code BEFORE_COMMIT} account-cleanup listeners run in it; the AI filter cleanup
-   * ({@code EmailFilterAiCleanupListener}, {@code AFTER_COMMIT}) runs after its commit.
+   * ({@code EmailFilterAiCleanupListener}, {@code AFTER_COMPLETION}) runs once it has
+   * ended, committed or rolled back.
    * The setting removals and the set-aside commit
    * on their own, in the kernel transaction of SettingService's own
    * {@code @ExoTransactional} writes, which a rollback of this transaction does not undo.
@@ -963,12 +979,17 @@ public class UserEmailSettingService {
 
   private void removeUserEmailSetting(String username) {
     settingService.remove(Context.USER.id(username), EMAIL_CONNECTOR_SCOPE, USER_EMAIL_SETTING_KEY);
-    settingService.remove(Context.USER.id(username), EMAIL_CONNECTOR_SCOPE, CONNECTED_BY_MANAGED_MODE_KEY);
-    // The signature belongs to the mail account's composer, so disconnecting the
-    // mailbox takes it along -- its stored document AND its uploaded image file,
-    // which nothing else would ever clean up.
-    emailSignatureService.deleteEmailSignature(username);
-    eventPublisher.publishEvent(new EmailBoxCleanupEvent(username));
+    // The mailbox is disconnected from here on: the event is raised whether or not the
+    // removals that follow succeed.
+    try {
+      settingService.remove(Context.USER.id(username), EMAIL_CONNECTOR_SCOPE, CONNECTED_BY_MANAGED_MODE_KEY);
+      // The signature belongs to the mail account's composer, so disconnecting the
+      // mailbox takes it along -- its stored document AND its uploaded image file,
+      // which nothing else would ever clean up.
+      emailSignatureService.deleteEmailSignature(username);
+    } finally {
+      eventPublisher.publishEvent(new EmailBoxCleanupEvent(username));
+    }
   }
 
   /**

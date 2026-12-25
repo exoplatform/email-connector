@@ -124,8 +124,9 @@ public interface EmailFilterProposalProvider {
   }
 
   /**
-   * Hears that the owner's mailbox is disconnected: their rules run nothing until it
-   * is connected again. Must not throw.
+   * Hears that the owner's mailbox is disconnected, where their rules run nothing until
+   * one is connected again, or that another account is connected, the first one
+   * included. Must not throw.
    *
    * @param ownerName the owner
    */
