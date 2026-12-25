@@ -1,0 +1,571 @@
+/*
+ * Copyright (C) 2026 eXo Platform SAS.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License
+ * as published by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <gnu.org/licenses>.
+ */
+package org.exoplatform.emailConnector.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
+import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
+import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
+import org.exoplatform.emailConnector.model.EmailCategory;
+import org.exoplatform.emailConnector.model.EmailFilter;
+import org.exoplatform.emailConnector.model.EmailFolder;
+import org.exoplatform.emailConnector.model.FilterAction;
+import org.exoplatform.emailConnector.model.FilterPreview;
+import org.exoplatform.emailConnector.model.MailFilterCard;
+import org.exoplatform.emailConnector.model.MailFilterListModel;
+import org.exoplatform.emailConnector.model.MailFilterModel;
+import org.exoplatform.emailConnector.model.MailFilterRequest;
+import org.exoplatform.emailConnector.model.MailFolder;
+import org.exoplatform.emailConnector.model.ServerRule;
+import org.exoplatform.emailConnector.model.ServerRulesSettings;
+import org.exoplatform.emailConnector.service.rules.ForwardingGuard;
+
+/**
+ * The changes of mail filters an assistant asks for (EXO-98315): what the card shows is
+ * what the change does, and each refusal says what to send or say.
+ */
+@ExtendWith(MockitoExtension.class)
+public class EmailFilterRequestServiceTest {
+
+  private static final String      USERNAME = "alice";
+
+  @Mock
+  private EmailFilterService       emailFilterService;
+
+  @Mock
+  private EmailServerRuleService   emailServerRuleService;
+
+  @Mock
+  private EmailFolderService       emailFolderService;
+
+  @Mock
+  private EmailBoxService          emailBoxService;
+
+  @InjectMocks
+  private EmailFilterRequestService service;
+
+  private final List<EmailFilter>  own      = new ArrayList<>();
+
+  private final List<ServerRule>   rules    = new ArrayList<>();
+
+  /** The kind the filters' service would run a filter as. */
+  private String                   kind     = EmailFilter.KIND_EXO;
+
+  /**
+   * A connected user with folders, categories and no filter.
+   *
+   * @throws Exception never
+   */
+  @BeforeEach
+  void setUp() throws Exception {
+    lenient().when(emailFilterService.seedLocale(USERNAME)).thenReturn(Locale.ENGLISH);
+    lenient().when(emailFilterService.readFilters(USERNAME)).thenReturn(own);
+    lenient().when(emailFilterService.plan(eq(USERNAME), any(), anyBoolean())).thenAnswer(invocation -> {
+      EmailFilter input = invocation.getArgument(1);
+      EmailFilter planned = new EmailFilter();
+      planned.setName(input.getName());
+      planned.setEnabled(input.isEnabled());
+      planned.setMatchAll(input.isMatchAll());
+      planned.setStopProcessing(input.isStopProcessing());
+      planned.setConditions(input.getConditions());
+      planned.setActions(input.getActions());
+      planned.setKind(kind);
+      return planned;
+    });
+    lenient().when(emailFilterService.saveRouted(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean()))
+             .thenAnswer(invocation -> invocation.getArgument(2));
+    lenient().when(emailFilterService.updateFilter(any(), any(), anyLong(), any(), anyBoolean(), anyBoolean()))
+             .thenAnswer(invocation -> invocation.getArgument(3));
+    ServerRulesSettings settings = new ServerRulesSettings();
+    settings.setRules(rules);
+    lenient().when(emailServerRuleService.getServerRules(USERNAME, null)).thenReturn(settings);
+    lenient().when(emailServerRuleService.hasConsented(USERNAME)).thenReturn(true);
+    lenient().when(emailFolderService.getFolders(USERNAME))
+             .thenReturn(List.of(folder(1, "Invoices", "INBOX/Invoices", true),
+                                 folder(2, "Acme", "Clients/Acme", true),
+                                 folder(3, "Acme", "Old/Acme", true),
+                                 folder(4, "Quiet", "Quiet", false)));
+    lenient().when(emailBoxService.getAvailableEmailCategories(USERNAME, Locale.ENGLISH))
+             .thenReturn(List.of(new EmailCategory(7, "Important", "emailImportantCategory", null)));
+  }
+
+  /**
+   * A filter is saved with the folder and the category the user named, under the filters'
+   * own save, never overwriting what another program wrote on the server.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void createsTheFilterWithItsFolderAndCategoryByName() throws Exception {
+    Map<String, Object> arguments = creation("Bills",
+                                             List.of(Map.of("field", "from", "operator", "matches_domain", "value", "acme.com")),
+                                             List.of(Map.of("type", "move_to_folder", "folder", "invoices"),
+                                                     Map.of("type", "ADD_CATEGORY", "category", "important")));
+
+    MailFilterModel created = service.apply(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments));
+
+    ArgumentCaptor<EmailFilter> saved = ArgumentCaptor.forClass(EmailFilter.class);
+    verify(emailFilterService).saveRouted(eq(USERNAME), isNull(), saved.capture(), isNull(), isNull(), eq(false), eq(false));
+    assertEquals("Bills", saved.getValue().getName());
+    assertTrue(saved.getValue().isEnabled());
+    assertTrue(saved.getValue().isMatchAll());
+    assertEquals(new ServerRule.Condition("FROM", "MATCHES_DOMAIN", null, "acme.com"), saved.getValue().getConditions().get(0));
+    assertEquals(folder(1, "", "", true).getKey(), saved.getValue().getActions().get(0).folderKey());
+    assertEquals(7L, saved.getValue().getActions().get(1).categoryId());
+    assertEquals("Invoices", created.actions().get(0).folder());
+    assertEquals("Important", created.actions().get(1).category());
+  }
+
+  /**
+   * The assistant that runs is the administrator's, whatever the call says; its answer
+   * writes a note unless more is asked.
+   */
+  @Test
+  void anAssistantsInstructionRunsTheAdministratorsAssistant() {
+    Map<String, Object> arguments = creation("Replies", from("boss@acme.com"), List.of());
+    arguments.put("assistant_instruction", "Prepare a short reply");
+    arguments.put("agent_name_id", "OTHER");
+
+    MailFilterCard card = service.card(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments));
+
+    assertEquals("Prepare a short reply", card.filter().assistantInstruction());
+    assertEquals(List.of("NOTE"), card.filter().assistantOutputs());
+    assertEquals(Boolean.FALSE, card.filter().assistantSuggestsActions());
+    ArgumentCaptor<EmailFilter> planned = ArgumentCaptor.forClass(EmailFilter.class);
+    try {
+      verify(emailFilterService).plan(eq(USERNAME), planned.capture(), eq(false));
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    assertEquals(EmailFilterService.SEED_AGENT_MARKER, planned.getValue().getActions().get(0).agentNameId());
+  }
+
+  /**
+   * What is missing or unknown is refused by the argument at fault, before anything is
+   * planned or saved.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void refusesWhatItCannotRead() throws Exception {
+    List<Map<String, Object>> acme = from("acme");
+    List<Map<String, Object>> star = List.of(Map.of("type", "STAR"));
+    assertRefused(creation(" ", acme, star), "name is missing");
+    assertRefused(creation("A", List.of(), star), "conditions is empty");
+    assertRefused(creation("A", acme, List.of()), "does nothing");
+    assertRefused(creation("A", List.of(Map.of("field", "SENDER", "operator", "EQUALS", "value", "x")), star), "conditions[0].field");
+    assertRefused(creation("A", List.of(Map.of("field", "FROM", "operator", "GT", "value", "x")), star), "conditions[0] is not valid");
+    assertRefused(creation("A", List.of(Map.of("field", "CATEGORY", "operator", "EQUALS", "value", "Nope")), star),
+                  "Categories: Important");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "AGENT"))), "actions[0].type");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Nope"))), "Folders: Archive, Invoices, Acme");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Acme"))), "Clients/Acme, Old/Acme");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Quiet"))), "turns its sync on");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "ADD_CATEGORY", "category", "Nope"))), "actions[0].category");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "FORWARD"))), "actions[0].address");
+    Map<String, Object> outputs = creation("A", acme, star);
+    outputs.put("assistant_outputs", List.of("NOTE"));
+    assertRefused(outputs, "need assistant_instruction");
+    Map<String, Object> unknown = creation("A", acme, star);
+    unknown.put("assistant_instruction", "Read it");
+    unknown.put("assistant_outputs", List.of("SEND"));
+    assertRefused(unknown, "assistant_outputs holds an unknown value");
+    verify(emailFilterService, never()).plan(any(), any(), anyBoolean());
+    verify(emailFilterService, never()).saveRouted(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean());
+  }
+
+  /**
+   * A folder two parents hold is found by its full name, and the archive by its own.
+   */
+  @Test
+  void aFolderIsFoundByItsFullNameAndTheArchiveByItsOwn() {
+    assertEquals("Acme", folderShownFor("Old/Acme"));
+    assertEquals("Archive", folderShownFor("archive"));
+    ArgumentCaptor<EmailFilter> planned = ArgumentCaptor.forClass(EmailFilter.class);
+    try {
+      verify(emailFilterService, org.mockito.Mockito.times(2)).plan(eq(USERNAME), planned.capture(), eq(false));
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    assertEquals(folder(3, "", "", true).getKey(), planned.getAllValues().get(0).getActions().get(0).folderKey());
+    assertEquals(MailFolder.ARCHIVE, planned.getAllValues().get(1).getActions().get(0).folderKey());
+  }
+
+  /**
+   * A name a filter has, in eXo or on the mail server, is refused: a call run twice never
+   * creates the filter twice.
+   */
+  @Test
+  void refusesANameAFilterHas() {
+    own.add(filter(11, "Bills"));
+    rules.add(rule("r1", "Travel"));
+    List<Map<String, Object>> star = List.of(Map.of("type", "STAR"));
+    assertRefused(creation("bills", from("acme"), star), "already has a filter with this name");
+    assertRefused(creation("TRAVEL", from("acme"), star), "already has a filter with this name");
+  }
+
+  /**
+   * An address the forwarding checks refuse is refused before the card, in words, even
+   * for a filter created turned off.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void refusesAnAddressNotConfirmed() throws Exception {
+    doThrow(new IllegalAccessException(ForwardingGuard.NOT_CONFIRMED)).when(emailFilterService).plan(any(), any(), anyBoolean());
+    Map<String, Object> arguments = creation("Copy", from("acme"), List.of(Map.of("type", "FORWARD", "address", "bob@other.org")));
+    arguments.put("enabled", false);
+    assertRefused(arguments, "not confirmed for forwarding");
+  }
+
+  /**
+   * The agreement on the server's filters is asked on the card, once: refused when
+   * needed and not said, and when said and not needed; passed on only when asked.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theAgreementIsAskedOnTheCardOnce() throws Exception {
+    kind = EmailFilter.KIND_SERVER;
+    when(emailServerRuleService.hasConsented(USERNAME)).thenReturn(false);
+    Map<String, Object> arguments = creation("Bills", from("acme"), List.of(Map.of("type", "STAR")));
+    assertRefused(arguments, "mail_server_agreement true");
+
+    arguments.put("mail_server_agreement", true);
+    assertTrue(service.card(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments)).agreementAsked());
+    service.apply(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments));
+    verify(emailFilterService).saveRouted(eq(USERNAME), isNull(), any(), isNull(), isNull(), eq(true), eq(false));
+
+    when(emailServerRuleService.hasConsented(USERNAME)).thenReturn(true);
+    assertRefused(arguments, "not needed here");
+  }
+
+  /**
+   * A change names the filter as it was read: another id, name or revision is refused,
+   * and a revision moves with what the filter does, not with whether it is on.
+   */
+  @Test
+  void aChangeIsMadeOnlyOnTheFilterAsItWasRead() {
+    EmailFilter filter = filter(11, "Bills");
+    own.add(filter);
+    String revision = EmailFilterRequestService.revision(filter);
+    assertRefused(MailFilterRequest.DELETE, change("exo:12", revision, "Bills", null), "filter_id names none");
+    assertRefused(MailFilterRequest.DELETE, change("exo:11", revision, "Other", null), "revision or name");
+    assertRefused(MailFilterRequest.DELETE, change("exo:11", "0", "Bills", null), "revision or name");
+
+    filter.setEnabled(false);
+    assertEquals(revision, EmailFilterRequestService.revision(filter));
+    filter.setActions(List.of(action(FilterAction.DELETE)));
+    assertNotEquals(revision, EmailFilterRequestService.revision(filter));
+    assertRefused(MailFilterRequest.DELETE, change("exo:11", revision, "Bills", null), "revision or name");
+  }
+
+  /**
+   * Turning a filter off keeps it where it is, and asks nothing of its forward: nothing
+   * keeps a user from stopping a filter.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void turningOffKeepsTheFilterWhereItIs() throws Exception {
+    EmailFilter filter = filter(11, "Bills");
+    own.add(filter);
+    ServerRule rule = rule("r1", "Travel");
+    rules.add(rule);
+    String serverRevision = service.list(USERNAME).filters().get(0).revision();
+
+    service.apply(MailFilterRequest.SET_ENABLED,
+                  USERNAME,
+                  change("exo:11", EmailFilterRequestService.revision(filter), "Bills", false));
+    service.apply(MailFilterRequest.SET_ENABLED, USERNAME, change("server:r1", serverRevision, "Travel", false));
+
+    verify(emailFilterService).updateFilter(eq(USERNAME), isNull(), eq(11L), any(), eq(false), eq(false));
+    ArgumentCaptor<ServerRule> saved = ArgumentCaptor.forClass(ServerRule.class);
+    verify(emailServerRuleService).saveRule(eq(USERNAME), isNull(), eq("r1"), saved.capture(), eq(false), eq(false));
+    assertFalse(saved.getValue().enabled());
+    verify(emailFilterService, never()).plan(any(), any(), anyBoolean());
+    verify(emailFilterService, never()).saveRouted(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean());
+  }
+
+  /**
+   * Turning a filter on checks it whole and saves it from where it is; one already in
+   * the state asked for is said so.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void turningOnChecksTheWholeFilter() throws Exception {
+    EmailFilter filter = filter(11, "Bills");
+    filter.setEnabled(false);
+    own.add(filter);
+    String revision = EmailFilterRequestService.revision(filter);
+    assertRefused(MailFilterRequest.SET_ENABLED, change("exo:11", revision, "Bills", false), "already off");
+    assertRefused(MailFilterRequest.SET_ENABLED, change("exo:11", revision, "Bills", null), "enabled is missing");
+
+    MailFilterModel saved = service.apply(MailFilterRequest.SET_ENABLED, USERNAME, change("exo:11", revision, "Bills", true));
+
+    assertTrue(saved.enabled());
+    assertEquals("exo:11", saved.filterId());
+    verify(emailFilterService).plan(eq(USERNAME), any(), eq(false));
+    verify(emailFilterService).saveRouted(eq(USERNAME), isNull(), any(), isNull(), eq(11L), eq(false), eq(false));
+  }
+
+  /**
+   * A filter is deleted where it is; the one the product provides is not, and the
+   * refusal offers to turn it off.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void deletesAFilterButNotTheProvidedOne() throws Exception {
+    EmailFilter filter = filter(11, "Bills");
+    EmailFilter provided = filter(12, "Important mail");
+    provided.setProvided(true);
+    own.addAll(List.of(filter, provided));
+    rules.add(rule("r1", "Travel"));
+    String serverRevision = service.list(USERNAME).filters().get(0).revision();
+
+    service.apply(MailFilterRequest.DELETE, USERNAME, change("exo:11", EmailFilterRequestService.revision(filter), "Bills", null));
+    service.apply(MailFilterRequest.DELETE, USERNAME, change("server:r1", serverRevision, "Travel", null));
+    assertRefused(MailFilterRequest.DELETE,
+                  change("exo:12", EmailFilterRequestService.revision(provided), "Important mail", null),
+                  "Offer to turn it off");
+
+    verify(emailFilterService).deleteFilter(USERNAME, null, 11L, false);
+    verify(emailServerRuleService).deleteRule(USERNAME, null, "r1", false);
+    verify(emailFilterService, never()).deleteFilter(USERNAME, null, 12L, false);
+  }
+
+  /**
+   * The list holds both kinds and says when the mail server's are missing; a filter's
+   * server half is not listed as a filter.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void listsBothKindsAndSaysWhatIsMissing() throws Exception {
+    own.add(filter(11, "Bills"));
+    rules.add(rule("r1", "Travel"));
+    MailFilterListModel list = service.list(USERNAME);
+    assertEquals(List.of("server:r1", "exo:11"), list.filters().stream().map(MailFilterModel::filterId).toList());
+    assertEquals(List.of("Archive", "Invoices", "Acme", "Acme"), list.folders());
+    assertEquals(List.of("Important"), list.categories());
+    assertNull(list.note());
+
+    when(emailServerRuleService.getServerRules(USERNAME, null)).thenThrow(new ServerRuleUnavailableException("emailConnector.absence.serverUnreachable"));
+    list = service.list(USERNAME);
+    assertEquals(List.of("exo:11"), list.filters().stream().map(MailFilterModel::filterId).toList());
+    assertTrue(list.note().contains("missing from this list"));
+    assertRefused(MailFilterRequest.DELETE, change("server:r1", "0", "Travel", null), "can't be used right now");
+  }
+
+  /**
+   * The card counts the matches of a filter that will run, without any mail's sender or
+   * subject, and shows without the count when it can't be read.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theCardCountsMatchesWithoutShowingAnyMail() throws Exception {
+    Map<String, Object> arguments = creation("Bills", from("acme"), List.of(Map.of("type", "STAR")));
+    when(emailFilterService.preview(eq(USERNAME), isNull(), any())).thenReturn(new FilterPreview(3, 100, List.of(), List.of(), false))
+                                                                  .thenThrow(new IllegalStateException("down"));
+    MailFilterCard card = service.card(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments));
+    assertEquals(3, card.preview().total());
+    assertTrue(card.preview().sample().isEmpty());
+    assertNull(service.card(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments)).preview());
+  }
+
+  /**
+   * Filters another program changed on the server are never overwritten: the user is sent
+   * to their settings.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aConflictOnTheServerIsLeftToTheUser() throws Exception {
+    doThrow(new ServerRuleConflictException("emailConnector.rules.conflict", "other")).when(emailFilterService)
+                                                                                     .saveRouted(any(), any(), any(), any(), any(),
+                                                                                                 anyBoolean(), anyBoolean());
+    MailFilterRequest request = MailFilterRequest.of(creation("Bills", from("acme"), List.of(Map.of("type", "STAR"))));
+    MailFilterRefusedException e = assertThrows(MailFilterRefusedException.class,
+                                                () -> service.apply(MailFilterRequest.CREATE, USERNAME, request));
+    assertFalse(e.getMessage().contains("emailConnector."), e.getMessage());
+  }
+
+  /**
+   * The names the assistant sends and those the tool's method receives read the same.
+   */
+  @Test
+  void readsBothSpellingsOfAnArgument() {
+    MailFilterRequest sent = MailFilterRequest.of(Map.of("filter_id", "exo:1", "match_all", false, "mail_server_agreement", "true"));
+    MailFilterRequest received = MailFilterRequest.of(Map.of("filterId", "exo:1", "matchAll", false, "mailServerAgreement", true));
+    assertEquals(sent, received);
+    assertFalse(sent.matchAll());
+    assertTrue(sent.mailServerAgreement());
+    assertNull(sent.enabled());
+    assertEquals(1, MailFilterRequest.of(Map.of("conditions", List.of("junk"))).conditions().size());
+  }
+
+  /**
+   * @param name the folder as the assistant names it
+   * @return the folder's name on the card
+   */
+  private String folderShownFor(String name) {
+    MailFilterRequest request = MailFilterRequest.of(creation("A", from("acme"), List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", name))));
+    return service.card(MailFilterRequest.CREATE, USERNAME, request).filter().actions().get(0).folder();
+  }
+
+  /**
+   * @param arguments a creation's arguments
+   * @param words what the refusal says
+   */
+  private void assertRefused(Map<String, Object> arguments, String words) {
+    assertRefused(MailFilterRequest.CREATE, MailFilterRequest.of(arguments), words);
+  }
+
+  /**
+   * @param tool the tool
+   * @param request the change
+   * @param words what the refusal says
+   */
+  private void assertRefused(String tool, MailFilterRequest request, String words) {
+    MailFilterRefusedException e = assertThrows(MailFilterRefusedException.class, () -> service.check(tool, USERNAME, request));
+    assertTrue(e.getMessage().contains(words), e.getMessage());
+  }
+
+  /**
+   * @param name the filter's name
+   * @param conditions its conditions
+   * @param actions its actions
+   * @return a creation's arguments, as the assistant sends them
+   */
+  private static Map<String, Object> creation(String name, List<Map<String, Object>> conditions, List<Map<String, Object>> actions) {
+    Map<String, Object> arguments = new HashMap<>();
+    arguments.put("name", name);
+    arguments.put("conditions", conditions);
+    arguments.put("actions", actions);
+    return arguments;
+  }
+
+  /**
+   * @param text what the sender contains
+   * @return the condition
+   */
+  private static List<Map<String, Object>> from(String text) {
+    return List.of(Map.of("field", "FROM", "operator", "CONTAINS", "value", text));
+  }
+
+  /**
+   * @param filterId the filter
+   * @param revision its digest
+   * @param name its name
+   * @param enabled its new state, or null
+   * @return the change
+   */
+  private static MailFilterRequest change(String filterId, String revision, String name, Boolean enabled) {
+    Map<String, Object> arguments = new HashMap<>(Map.of("filter_id", filterId, "revision", revision, "name", name));
+    arguments.put("enabled", enabled);
+    return MailFilterRequest.of(arguments);
+  }
+
+  /**
+   * @param id its id
+   * @param name its name
+   * @return a stored eXo filter, on
+   */
+  private static EmailFilter filter(long id, String name) {
+    EmailFilter filter = new EmailFilter();
+    filter.setId(id);
+    filter.setKind(EmailFilter.KIND_EXO);
+    filter.setName(name);
+    filter.setEnabled(true);
+    filter.setMatchAll(true);
+    filter.setConditions(List.of(new ServerRule.Condition("FROM", "CONTAINS", null, "acme")));
+    filter.setActions(List.of(action(FilterAction.STAR)));
+    return filter;
+  }
+
+  /**
+   * @param type its type
+   * @return an action without parameters
+   */
+  private static FilterAction action(String type) {
+    return new FilterAction(type, null, null, null, null, null, null);
+  }
+
+  /**
+   * @param ref its reference
+   * @param name its name
+   * @return a rule of the mail server, on
+   */
+  private static ServerRule rule(String ref, String name) {
+    return new ServerRule(ref,
+                          name,
+                          true,
+                          true,
+                          List.of(new ServerRule.Condition("FROM", "CONTAINS", null, "air")),
+                          List.of(new ServerRule.Action(ServerRule.MARK_READ, null, null, null, null)),
+                          false);
+  }
+
+  /**
+   * @param id its id
+   * @param displayName its name
+   * @param remoteName its full name on the server
+   * @param followed whether eXo follows it
+   * @return a folder of the user's own mailbox
+   */
+  private static EmailFolder folder(long id, String displayName, String remoteName, boolean followed) {
+    EmailFolder folder = new EmailFolder();
+    folder.setId(id);
+    folder.setDisplayName(displayName);
+    folder.setRemoteName(remoteName);
+    folder.setSyncEnabled(followed);
+    return folder;
+  }
+}

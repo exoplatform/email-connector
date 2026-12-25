@@ -47,11 +47,14 @@ import org.exoplatform.emailConnector.model.EmailFilterSuggestionCounts;
 import org.exoplatform.emailConnector.model.EmailWaitingSuggestionMail;
 import org.exoplatform.emailConnector.model.FilterApplyReport;
 import org.exoplatform.emailConnector.model.FilterPreview;
+import org.exoplatform.emailConnector.model.MailFilterCard;
+import org.exoplatform.emailConnector.model.MailFilterRequest;
 import org.exoplatform.emailConnector.model.ServerRule;
 import org.exoplatform.emailConnector.model.ServerRuleCapabilities;
 import org.exoplatform.emailConnector.model.ServerRulesSettings;
 import org.exoplatform.emailConnector.service.EmailBoxService;
 import org.exoplatform.emailConnector.service.EmailFilterProposalService;
+import org.exoplatform.emailConnector.service.EmailFilterRequestService;
 import org.exoplatform.emailConnector.service.EmailFilterService;
 import org.exoplatform.emailConnector.service.EmailServerRuleService;
 
@@ -107,6 +110,9 @@ public class EmailFilterRest {
   @Autowired
   private EmailBoxService            emailBoxService;
 
+  @Autowired
+  private EmailFilterRequestService  emailFilterRequestService;
+
   private static final String    FILTER_BAD_REQUEST      = "An invalid value (emailConnector.rules.name.invalid, .condition.invalid, "
       + ".action.invalid, emailConnector.filters.kind.invalid, .scope.invalid, .agent.invalid), a folder or category that is not "
       + "the caller's (emailConnector.folder.unknown, .notMirrored, emailConnector.filters.category.unknown), too many rules "
@@ -119,6 +125,31 @@ public class EmailFilterRest {
 
   private static final String    FORBIDDEN_DESCRIPTION   = "Asked from someone else's mailbox (emailConnector.rules.ownMailboxOnly), "
       + "or the connector may not be used";
+
+  /**
+   * What the approval card of an assistant's change of the caller's filters shows.
+   *
+   * @param request the HTTP request, carrying the authenticated user
+   * @param tool the tool the assistant called
+   * @param arguments its arguments
+   * @return the filter as the server reads the call; nothing is changed
+   */
+  @PostMapping("/card/{tool}")
+  @Secured("users")
+  @Operation(summary = "Reads what an assistant's change of the caller's filters would do", method = "POST",
+      description = "For the approval card of create_mail_filter, set_mail_filter_enabled and delete_mail_filter: the filter "
+          + "with its folders and categories by name, whether approving also agrees that eXo manages the server's filters, and "
+          + "how many mails of the inbox match. Changes nothing. Own mailbox only.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+      @ApiResponse(responseCode = "400", description = "The change would be refused") })
+  public MailFilterCard getChangeCard(HttpServletRequest request,
+                                      @Parameter(description = "The tool the assistant called")
+                                      @PathVariable("tool")
+                                      String tool,
+                                      @RequestBody
+                                      Map<String, Object> arguments) {
+    return read(() -> emailFilterRequestService.card(tool, request.getRemoteUser(), MailFilterRequest.of(arguments)));
+  }
 
   /**
    * What the caller's mail server can do with filters, per form element.

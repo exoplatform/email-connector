@@ -632,7 +632,7 @@ public class EmailServerRuleService {
    * @param username the caller
    * @return true once recorded
    */
-  boolean hasConsented(String username) {
+  public boolean hasConsented(String username) {
     SettingValue<?> value = settingService.get(Context.USER.id(username),
                                                UserEmailSettingService.EMAIL_CONNECTOR_SCOPE,
                                                CONSENT_SETTING_KEY);
