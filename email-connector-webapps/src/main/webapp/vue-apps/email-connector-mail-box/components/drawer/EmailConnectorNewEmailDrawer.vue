@@ -83,7 +83,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <div class="d-flex align-center flex-wrap">
           <span class="me-2">{{ $t('emailConnector.mailBox.newEmail.drawer.send.sendModeRefused', { 0: sharedMailboxOwnerName }) }}</span>
           <v-btn
-            :disabled="loading"
+            :disabled="sendDisabled || loading"
             class="btn send-as-self-button"
             small
             @click="sendAsSelf">
@@ -303,7 +303,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                    check, or closing it (EXO-90434). -->
               <!-- Editing a scheduled mail, the button is Update: the edits, same date. -->
               <v-btn
-                :disabled="disabled || scheduling || scheduleMode || (scheduledEdit && !scheduledChanged)"
+                :disabled="sendDisabled"
                 :loading="loading"
                 @click="scheduledEdit ? updateScheduled() : sendEmail()"
                 class="btn btn-primary composer-send-button">
@@ -751,6 +751,15 @@ export default {
     disabled() {
       return (!this.to.length && !this.pendingTo) || this.attachments.some(attachment => attachment.uploading)
         || this.documentLinks.length > 0;
+    },
+    /**
+     * Whether nothing may be sent now, by Send as by "Send as yourself": a document's
+     * read or its link still pending would leave the mail without the document.
+     *
+     * @returns {Boolean} true while both buttons are disabled
+     */
+    sendDisabled() {
+      return this.disabled || this.scheduling || this.scheduleMode || !!(this.scheduledEdit && !this.scheduledChanged);
     },
     /**
      * Whether the composer holds anything at all — which is also what makes a draft
@@ -1518,7 +1527,7 @@ export default {
         return;
       }
       this.documentLinks.push(link);
-      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.keptInside.linked'), 'info');
+      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.keptInside.linkAdded'), 'info');
       if (this.editorLive) {
         this.flushDocumentLinks();
       }
