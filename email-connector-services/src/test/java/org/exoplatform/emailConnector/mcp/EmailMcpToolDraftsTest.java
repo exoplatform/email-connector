@@ -372,7 +372,8 @@ class EmailMcpToolDraftsTest {
 
   /**
    * A document whose space keeps its documents inside is named refused with the link to
-   * put in the mail instead of the file, absolute since the mail is read elsewhere; when
+   * put in the mail instead of the file, absolute since the mail is read elsewhere; a
+   * shortcut's link names the document it points to, under the id the caller gave. When
    * no link can be built, it is named refused without one, and without the advice. A
    * document refused for another reason never gets a link.
    *
@@ -381,7 +382,7 @@ class EmailMcpToolDraftsTest {
   @Test
   void createEmailDraftNamesADocumentKeptInsideItsSpaceWithTheLinkToSendInstead() throws Exception {
     saveDraftEchoes();
-    List<String> ids = List.of("plan", NO_LINK_DOCUMENT, "secret");
+    List<String> ids = List.of("plan", "shortcut", NO_LINK_DOCUMENT, "secret");
     when(emailBoxService.addDocumentAttachments(DRAFT_ID, USERNAME, ids))
                                                                        .thenReturn(new DocumentAttachments(storedDraft("Campaign",
                                                                                                                        "<p>Hi</p>",
@@ -389,6 +390,10 @@ class EmailMcpToolDraftsTest {
                                                                                                            List.of(new RefusedDocument("plan",
                                                                                                                                        "plan.pdf",
                                                                                                                                        DocumentRefusalReason.KEPT_INSIDE),
+                                                                                                                   new RefusedDocument("shortcut",
+                                                                                                                                       "deck.pdf",
+                                                                                                                                       DocumentRefusalReason.KEPT_INSIDE,
+                                                                                                                                       "target"),
                                                                                                                    new RefusedDocument(NO_LINK_DOCUMENT,
                                                                                                                                        "memo.pdf",
                                                                                                                                        DocumentRefusalReason.KEPT_INSIDE),
@@ -404,6 +409,10 @@ class EmailMcpToolDraftsTest {
                                                   "plan.pdf",
                                                   keptInside + " Put the link given with it in the mail instead.",
                                                   DOCUMENT_LINK + "plan"),
+                         new RefusedDocumentModel("shortcut",
+                                                  "deck.pdf",
+                                                  keptInside + " Put the link given with it in the mail instead.",
+                                                  DOCUMENT_LINK + "target"),
                          new RefusedDocumentModel(NO_LINK_DOCUMENT, "memo.pdf", keptInside),
                          new RefusedDocumentModel("secret", null, "The user cannot open this document.")),
                  model.getRefusedDocuments());

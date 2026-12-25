@@ -9344,6 +9344,27 @@ public class EmailBoxServiceTest {
   }
 
   /**
+   * A document refused as kept inside its space keeps, under the id it was given, the
+   * id of the document its link names: a shortcut's target.
+   *
+   * @throws Exception when the mocked plumbing misbehaves
+   */
+  @Test
+  void aDocumentKeptInsideIsRefusedWithTheDocumentItsLinkNames() throws Exception {
+    givenAUsableMailbox();
+    givenTheDraftBeingWrittenInto();
+    when(emailDocumentReader.readDocument(eq("shortcut-1"), eq(TEST_USER), anyLong()))
+                                                                                    .thenThrow(new DocumentRefusedException(DocumentRefusalReason.KEPT_INSIDE,
+                                                                                                                            "plan.pdf",
+                                                                                                                            "target-1"));
+
+    DocumentAttachments attached = emailBoxService.addDocumentAttachments("draft-1", TEST_USER, List.of("shortcut-1"));
+
+    assertEquals(List.of(new RefusedDocument("shortcut-1", "plan.pdf", DocumentRefusalReason.KEPT_INSIDE, "target-1")),
+                 attached.getRefused());
+  }
+
+  /**
    * A write the store fails stops the call: that document and the ones after it are
    * refused as failed -- the file may be on the draft anyway, and a store that failed
    * once would answer the next no better -- while the ones before it stay attached.

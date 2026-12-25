@@ -38,4 +38,21 @@ public class RefusedDocument {
 
   /** Why it was not attached. */
   private DocumentRefusalReason reason;
+
+  /**
+   * The id of the document a link should name instead of the file, a shortcut's
+   * target; null when the refusal offers no link.
+   */
+  private String                linkDocumentId;
+
+  /**
+   * A refusal that offers no link.
+   *
+   * @param documentId the document id as it was given
+   * @param name the document's name, or null when it was not resolved
+   * @param reason why it was not attached
+   */
+  public RefusedDocument(String documentId, String name, DocumentRefusalReason reason) {
+    this(documentId, name, reason, null);
+  }
 }

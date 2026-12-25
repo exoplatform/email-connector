@@ -3113,8 +3113,10 @@ public class EmailMcpTool implements McpToolPlugin {
     String reason = DOCUMENT_REFUSALS.getOrDefault(refused.getReason(), "The document was not attached.");
     if (refused.getReason() == DocumentRefusalReason.KEPT_INSIDE) {
       // The link goes into a mail read elsewhere: absolute, as the documents tools' own
-      // relative one is not, and a draft's body keeps only a web, mail or phone target
-      String link = documentLink(refused.getDocumentId());
+      // relative one is not, and a draft's body keeps only a web, mail or phone target.
+      // It names the document as resolved: a shortcut's target, which the recipient may
+      // read where the shortcut's folder is not
+      String link = documentLink(StringUtils.defaultIfBlank(refused.getLinkDocumentId(), refused.getDocumentId()));
       if (link != null) {
         return new RefusedDocumentModel(refused.getDocumentId(), refused.getName(), reason + KEPT_INSIDE_LINK_ADVICE, link);
       }

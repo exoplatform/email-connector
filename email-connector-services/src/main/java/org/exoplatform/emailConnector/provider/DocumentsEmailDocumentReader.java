@@ -92,7 +92,8 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
    * still refused before it fills memory. A failure of Documents itself while reading is
    * refused as unreadable, which keeps it this document's: the next one is still read.
    * A content the document's space keeps inside is refused as such, unlogged here:
-   * Documents refuses it before opening it and logs that refusal itself.
+   * Documents refuses it before opening it and logs that refusal itself. That refusal
+   * names the document as resolved, a shortcut's target, for a link to it.
    */
   @Override
   public EmailDocumentContent readDocument(String documentId,
@@ -121,7 +122,8 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
     if (file.getSize() > maxSize) {
       throw new DocumentRefusedException(DocumentRefusalReason.TOO_LARGE, name);
     }
-    FileContent content = content(service, documentId, username, name);
+    // Documents resolves a shortcut to its target, whose id a link names
+    FileContent content = content(service, documentId, username, name, StringUtils.defaultIfBlank(node.getId(), documentId));
     name = StringUtils.defaultIfBlank(content.getName(), name);
     String mimeType = StringUtils.firstNonBlank(content.getMimeType(), file.getMimeType(), DEFAULT_MIME_TYPE);
     try (InputStream stream = content.getContent()) {
@@ -168,6 +170,8 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
    * @param documentId the document's id
    * @param username the user
    * @param name the document's name, for the refusal
+   * @param resolvedId the id of the document as resolved, a shortcut's target, which a
+   *          refusal as kept inside names for a link
    * @return the content, never null
    * @throws DocumentRefusedException when it is gone, kept inside its space, or cannot be
    *           read
@@ -175,7 +179,8 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
   private FileContent content(DocumentFileService service,
                               String documentId,
                               String username,
-                              String name) throws DocumentRefusedException {
+                              String name,
+                              String resolvedId) throws DocumentRefusedException {
     try {
       FileContent content = service.getDocumentContent(documentId, username);
       if (content == null || content.getContent() == null) {
@@ -186,7 +191,7 @@ public class DocumentsEmailDocumentReader implements EmailDocumentReader {
       throw new DocumentRefusedException(DocumentRefusalReason.NOT_FOUND, name);
     } catch (DocumentContentRefusedException e) {
       // The space's own refusal, which Documents logged when it refused: no failure of the read
-      throw new DocumentRefusedException(DocumentRefusalReason.KEPT_INSIDE, name);
+      throw new DocumentRefusedException(DocumentRefusalReason.KEPT_INSIDE, name, resolvedId);
     } catch (RuntimeException e) {
       LOG.warn("The content of document {} could not be read for user {} to be attached to a draft", documentId, username, e);
       throw new DocumentRefusedException(DocumentRefusalReason.UNREADABLE, name);

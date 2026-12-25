@@ -293,6 +293,33 @@ class DocumentsEmailDocumentReaderTest {
   }
 
   /**
+   * A shortcut's id resolves, in Documents, to the file it points to: the refusal as kept
+   * inside names that file for the link, not the shortcut, whose folder the mail's
+   * recipient may not read; a document resolved without an id is linked by the id given.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aShortcutKeptInsideIsRefusedNamingItsTargetForTheLink() throws Exception {
+    FileNode target = file("plan.pdf", 5, "application/pdf");
+    target.setId("target-1");
+    when(documentFileService.getDocumentById(DOCUMENT_ID, USERNAME)).thenReturn(target);
+    DocumentSharingRefusedException spaceRefusal = new DocumentSharingRefusedException(DocumentSharingRefusedException.KEPT_INSIDE_DOWNLOAD,
+                                                                                       12L,
+                                                                                       "target-1",
+                                                                                       DocumentSharingRefusedException.DOWNLOAD_ACTION);
+    when(documentFileService.getDocumentContent(DOCUMENT_ID, USERNAME)).thenThrow(new DocumentContentRefusedException(spaceRefusal));
+
+    DocumentRefusedException refusal = refusal(1024);
+
+    assertEquals(DocumentRefusalReason.KEPT_INSIDE, refusal.getReason());
+    assertEquals("target-1", refusal.getLinkDocumentId());
+
+    target.setId(null);
+    assertEquals(DOCUMENT_ID, refusal(1024).getLinkDocumentId());
+  }
+
+  /**
    * A failure of Documents while the content is read is this document's: refused as
    * unreadable, never thrown, so the documents after it are still read.
    *
