@@ -42,6 +42,12 @@ public enum DocumentRefusalReason {
   DOCUMENTS_UNAVAILABLE,
 
   /**
+   * The document's space keeps its documents inside: its content is never handed out as
+   * a file, so the mail can carry a link to it instead.
+   */
+  KEPT_INSIDE,
+
+  /**
    * Writing a file onto the draft failed, on this document or on one before it: the
    * file may be on the draft anyway, which its attachments tell.
    */

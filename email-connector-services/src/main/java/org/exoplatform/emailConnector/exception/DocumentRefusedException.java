@@ -37,14 +37,33 @@ public class DocumentRefusedException extends Exception {
   private final String                documentName;
 
   /**
+   * The id of the document a link should name instead of the file: the document
+   * as resolved, a shortcut's target; null when the refusal offers no link.
+   */
+  private final String                linkDocumentId;
+
+  /**
    * A refusal.
    *
    * @param reason why the document is not attached
    * @param documentName the document's name, or null when it was not resolved
    */
   public DocumentRefusedException(DocumentRefusalReason reason, String documentName) {
+    this(reason, documentName, null);
+  }
+
+  /**
+   * A refusal that names the document a link should point at instead.
+   *
+   * @param reason why the document is not attached
+   * @param documentName the document's name, or null when it was not resolved
+   * @param linkDocumentId the id of the document to link, a shortcut's target;
+   *          null when the refusal offers no link
+   */
+  public DocumentRefusedException(DocumentRefusalReason reason, String documentName, String linkDocumentId) {
     super(reason.name());
     this.reason = reason;
     this.documentName = documentName;
+    this.linkDocumentId = linkDocumentId;
   }
 }

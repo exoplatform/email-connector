@@ -36,10 +36,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.mockito.MockedStatic;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.emailConnector.exception.ScheduledSendConflictException;
 import org.exoplatform.emailConnector.mcp.model.EmailDraftModel;
 import org.exoplatform.emailConnector.mcp.model.RefusedDocumentModel;
@@ -61,6 +63,8 @@ import org.exoplatform.emailConnector.service.EmailSignatureService;
 import org.exoplatform.emailConnector.service.ReadReceiptService;
 import org.exoplatform.emailConnector.service.UserEmailSettingService;
 
+import io.meeds.portal.permlink.model.PermanentLinkObject;
+import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.social.timezone.service.UserTimeZoneService;
 
 /**
@@ -79,6 +83,12 @@ class EmailMcpToolDraftsTest {
   private static final String   SIGNATURE_BLOCK = "<div class=\"ec-signature\">" + SIGNATURE + "</div>";
 
   private static final String   LINK       = "https://exo.example.com/portal/dw?openEmailBox=true&folder=DRAFTS";
+
+  /** Where a document opens, its id appended, as the tool's document link builds it. */
+  private static final String   DOCUMENT_LINK = "https://exo.example.com/portal/dw/documents?documentPreviewId=";
+
+  /** A document no link can be built for. */
+  private static final String   NO_LINK_DOCUMENT = "no-link";
 
   private EmailBoxService       emailBoxService;
 
@@ -109,6 +119,11 @@ class EmailMcpToolDraftsTest {
       @Override
       String draftsLink() {
         return LINK;
+      }
+
+      @Override
+      String documentLink(String documentId) {
+        return NO_LINK_DOCUMENT.equals(documentId) ? null : DOCUMENT_LINK + documentId;
       }
     };
     when(emailSignatureService.getEmailSignature(USERNAME)).thenReturn(new EmailSignature(null, SIGNATURE, null, false, null));
@@ -353,6 +368,85 @@ class EmailMcpToolDraftsTest {
     assertEquals(List.of(new RefusedDocumentModel("secret", null, "The user cannot open this document.")),
                  model.getRefusedDocuments());
     verify(emailBoxService).addDocumentAttachments(DRAFT_ID, USERNAME, List.of("doc-1", "secret"));
+  }
+
+  /**
+   * A document whose space keeps its documents inside is named refused with the link to
+   * put in the mail instead of the file, absolute since the mail is read elsewhere; a
+   * shortcut's link names the document it points to, under the id the caller gave. When
+   * no link can be built, it is named refused without one, and without the advice. A
+   * document refused for another reason never gets a link.
+   *
+   * @throws Exception never, the services are mocked
+   */
+  @Test
+  void createEmailDraftNamesADocumentKeptInsideItsSpaceWithTheLinkToSendInstead() throws Exception {
+    saveDraftEchoes();
+    List<String> ids = List.of("plan", "shortcut", NO_LINK_DOCUMENT, "secret");
+    when(emailBoxService.addDocumentAttachments(DRAFT_ID, USERNAME, ids))
+                                                                       .thenReturn(new DocumentAttachments(storedDraft("Campaign",
+                                                                                                                       "<p>Hi</p>",
+                                                                                                                       "bob@acme.com"),
+                                                                                                           List.of(new RefusedDocument("plan",
+                                                                                                                                       "plan.pdf",
+                                                                                                                                       DocumentRefusalReason.KEPT_INSIDE),
+                                                                                                                   new RefusedDocument("shortcut",
+                                                                                                                                       "deck.pdf",
+                                                                                                                                       DocumentRefusalReason.KEPT_INSIDE,
+                                                                                                                                       "target"),
+                                                                                                                   new RefusedDocument(NO_LINK_DOCUMENT,
+                                                                                                                                       "memo.pdf",
+                                                                                                                                       DocumentRefusalReason.KEPT_INSIDE),
+                                                                                                                   new RefusedDocument("secret",
+                                                                                                                                       null,
+                                                                                                                                       DocumentRefusalReason.NO_ACCESS))));
+
+    EmailDraftModel model = emailMcpTool.createEmailDraft(List.of("bob@acme.com"), "Campaign", "<p>Hi</p>", null, null, null,
+                                                          false, ids);
+
+    String keptInside = "Sending this document as a file is disabled by its space's settings.";
+    assertEquals(List.of(new RefusedDocumentModel("plan",
+                                                  "plan.pdf",
+                                                  keptInside + " Put the link given with it in the mail instead.",
+                                                  DOCUMENT_LINK + "plan"),
+                         new RefusedDocumentModel("shortcut",
+                                                  "deck.pdf",
+                                                  keptInside + " Put the link given with it in the mail instead.",
+                                                  DOCUMENT_LINK + "target"),
+                         new RefusedDocumentModel(NO_LINK_DOCUMENT, "memo.pdf", keptInside),
+                         new RefusedDocumentModel("secret", null, "The user cannot open this document.")),
+                 model.getRefusedDocuments());
+  }
+
+  /**
+   * A document's link is the address Documents' permanent link resolves to, on this
+   * deployment's domain; none when the permanent link cannot be resolved, as when the
+   * Documents add-on is not deployed.
+   *
+   * @throws Exception never, the services are mocked
+   */
+  @Test
+  void aDocumentsLinkIsItsPermanentLinkOnTheCurrentDomain() throws Exception {
+    EmailMcpTool tool = new EmailMcpTool(emailBoxService,
+                                         Mockito.mock(UserEmailSettingService.class),
+                                         Mockito.mock(EmailDelegationService.class),
+                                         Mockito.mock(ReadReceiptService.class),
+                                         emailSignatureService,
+                                         Mockito.mock(EmailScheduledSendService.class),
+                                         Mockito.mock(UserTimeZoneService.class));
+    PermanentLinkService permanentLinkService = Mockito.mock(PermanentLinkService.class);
+    when(permanentLinkService.getLink(new PermanentLinkObject("document", "plan"))).thenReturn("/portal/dw/documents?documentPreviewId=plan");
+    when(permanentLinkService.getLink(new PermanentLinkObject("document", "gone"))).thenThrow(new ObjectNotFoundException("gone"));
+    try (MockedStatic<CommonsUtils> commonsUtils = Mockito.mockStatic(CommonsUtils.class)) {
+      commonsUtils.when(() -> CommonsUtils.getService(PermanentLinkService.class)).thenReturn(permanentLinkService);
+      commonsUtils.when(CommonsUtils::getCurrentDomain).thenReturn("https://exo.example.com/");
+
+      assertEquals("https://exo.example.com/portal/dw/documents?documentPreviewId=plan", tool.documentLink("plan"));
+      assertEquals(null, tool.documentLink("gone"));
+
+      commonsUtils.when(() -> CommonsUtils.getService(PermanentLinkService.class)).thenReturn(null);
+      assertEquals(null, tool.documentLink("plan"));
+    }
   }
 
   /**

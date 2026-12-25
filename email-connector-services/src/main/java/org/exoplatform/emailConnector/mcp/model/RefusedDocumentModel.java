@@ -42,4 +42,21 @@ public class RefusedDocumentModel {
 
   /** Why it is not on the draft, in words the caller can relay to the user. */
   private String reason;
+
+  /**
+   * Where the document opens, on this deployment's domain, for a document its space
+   * keeps inside: the link to put in the mail instead of the file. Absent otherwise.
+   */
+  private String link;
+
+  /**
+   * A refused document that comes with no link.
+   *
+   * @param documentId the document id as it was given
+   * @param name the document's name, when it was resolved
+   * @param reason why it is not on the draft
+   */
+  public RefusedDocumentModel(String documentId, String name, String reason) {
+    this(documentId, name, reason, null);
+  }
 }

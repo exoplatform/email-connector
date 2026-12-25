@@ -13806,7 +13806,7 @@ public class EmailBoxService {
         try {
           total += attachDocument(draftLocalId, username, documentId, MAX_OUTGOING_ATTACHMENTS_SIZE - total);
         } catch (DocumentRefusedException e) {
-          refused.add(new RefusedDocument(documentId, e.getDocumentName(), e.getReason()));
+          refused.add(new RefusedDocument(documentId, e.getDocumentName(), e.getReason(), e.getLinkDocumentId()));
         } catch (RuntimeException e) {
           // A write that failed part way may have left the file on the draft, and the
           // store that failed would answer the documents after it no better: this one

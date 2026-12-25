@@ -289,7 +289,8 @@ export default {
     },
     // A file was picked/uploaded through the Documents drawer. The drawer stores it
     // as a platform document (uploadId cleared), so we normalize it to a commons
-    // upload id by downloading its bytes and re-uploading them.
+    // upload id by downloading its bytes and re-uploading them, unless its space keeps
+    // it inside (addFromDriveDocument).
     onAttachmentAdded(event) {
       if (!this.active || !event.detail || !event.detail.attachment) {
         return;
@@ -306,8 +307,37 @@ export default {
         this.removeAttachment(index);
       }
     },
+    // A document its space keeps inside is never fetched nor attached: the composer puts a
+    // link to it in the message instead. That is read from Documents first, for every caller
+    // handing over a document, since the Documents menu's "Send by email" hands over no
+    // permissions; a file that is no document (a contact's vCard, a received attachment
+    // forwarded: no id, its own download URL) is fetched as it is. The chip is there from
+    // the start, so Send waits for the read too, and goes without a word when the link
+    // replaces the file; a read that fails attaches nothing and says so, as a failed
+    // download does.
     async addFromDriveDocument(doc) {
       const entry = this.pushPending(doc.title || doc.name, doc.mimetype || doc.mimeType, doc.size, doc);
+      if (doc.id) {
+        let keeping;
+        try {
+          keeping = await this.$emailConnectorMailBoxService.getDocumentSpaceKeeping(doc.id);
+        } catch (e) {
+          this.failPending(entry);
+          return;
+        }
+        if (!this.items.includes(entry)) {
+          // Removed while Documents was read: neither a file nor a link any more
+          return;
+        }
+        if (keeping.keptInsideSpace) {
+          this.dropPending(entry);
+          this.$emit('insert-document-link', {
+            name: doc.title || doc.name,
+            url: this.$emailConnectorMailBoxService.getDocumentPreviewUrl(keeping.linkId),
+          });
+          return;
+        }
+      }
       try {
         const downloadUrl = doc.downloadUrl
           || `${eXo.env.portal.context}/${eXo.env.portal.rest}/v1/documents/content/${doc.id}`;
@@ -388,9 +418,13 @@ export default {
       return entry;
     },
     failPending(entry) {
-      // The upload may have succeeded and only the handover to the draft failed, in
-      // which case a temporary file is sitting there belonging to nothing. Released
-      // here rather than left to expire, since the chip it backed is about to go.
+      this.dropPending(entry);
+      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+    },
+    // Takes a pending chip away. The upload may have succeeded and only the handover to
+    // the draft failed, in which case a temporary file is sitting there belonging to
+    // nothing. Released here rather than left to expire, since the chip it backed goes.
+    dropPending(entry) {
       if (entry && entry.uploadId) {
         this.$uploadService.deleteUpload(entry.uploadId);
       }
@@ -399,7 +433,6 @@ export default {
         this.items.splice(index, 1);
         this.sync();
       }
-      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
     },
     // Takes a file off the composed mail. Where it goes depends on where it got to: a
     // file already on the draft is removed through the draft (and its bytes recorded

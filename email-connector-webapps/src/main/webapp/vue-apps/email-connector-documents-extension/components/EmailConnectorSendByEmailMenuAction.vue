@@ -48,7 +48,8 @@ export default {
     },
     // Maps a Documents node to the attachment shape the email composer's
     // addFromDriveDocument() expects (it downloads /v1/documents/content/{id} then
-    // re-uploads to a commons upload id).
+    // re-uploads to a commons upload id, or puts a link in the message when the
+    // document's space keeps it inside, which it reads from Documents itself).
     toAttachment(file) {
       if (!file) {
         return null;

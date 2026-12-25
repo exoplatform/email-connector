@@ -182,7 +182,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :active="newEmailDrawer"
         :persist="persistAttachment"
         :unpersist="unpersistAttachment"
-        :draft-local-id="draftSession.localId" />
+        :draft-local-id="draftSession.localId"
+        @insert-document-link="insertDocumentLink" />
       <!-- The read receipt this mail asks for (EXO-90435), said where the user sees it
            before sending, and removable right here as well as from More options. -->
       <!-- Never in the owner's name (EXO-90583): the receipt would come back to them. -->
@@ -565,6 +566,12 @@ export default {
       // True for the instant in which the editor hands the prefill back (see
       // onEditorReady), so that echo is not mistaken for the user typing.
       editorEchoing: false,
+      // True once the editor has taken its prefill and the starting point is stamped:
+      // from then on a document link goes in at the caret (see insertDocumentLink).
+      editorLive: false,
+      // The links to documents their space keeps inside that arrived before the
+      // editor was live, put in the message as soon as it is.
+      documentLinks: [],
     };
   },
   created() {
@@ -731,8 +738,8 @@ export default {
       return {autofocus: false};
     },
     /**
-     * Whether Send is unavailable: no recipient at all, or an attachment still
-     * going up.
+     * Whether Send is unavailable: no recipient at all, an attachment still going up,
+     * or a link to a document waiting for the editor to write it.
      *
      * A recipient typed but not yet committed counts: the button must stay live
      * so that pressing it blurs the field, which commits the chip, before the
@@ -742,7 +749,8 @@ export default {
      * @returns {boolean} true when sending must wait
      */
     disabled() {
-      return (!this.to.length && !this.pendingTo) || this.attachments.some(attachment => attachment.uploading);
+      return (!this.to.length && !this.pendingTo) || this.attachments.some(attachment => attachment.uploading)
+        || this.documentLinks.length > 0;
     },
     /**
      * Whether the composer holds anything at all — which is also what makes a draft
@@ -859,6 +867,8 @@ export default {
      */
     async open(email, forward, replyAll, prefill) {
       this.attachments = [];
+      this.editorLive = false;
+      this.documentLinks = [];
       this.resetDraftTracking();
       this.scheduledEdit = null;
       // Awaited before anything is written into the body, because the prefill
@@ -891,6 +901,7 @@ export default {
       // reply does not immediately write a draft nobody has typed a word into.
       this.$nextTick(() => {
         this.savedSignature = this.composeSignature();
+        this.reviveMountedEditor();
         if (forward) {
           this.carryForwardedFiles(email);
         }
@@ -1490,6 +1501,55 @@ export default {
       }
     },
     /**
+     * Puts a link to a document in the message in place of the file, which its space
+     * keeps inside (the attachments found it so and fetched nothing), and says so.
+     * <p>
+     * At the caret once the editor is live. Before that it waits: the Documents menu's
+     * "Send by email" hands its document over right after opening the composer, while
+     * the editor has yet to take its prefill, and a link written into that prefill would
+     * be stamped as the starting point, so closing the composer would keep no draft of a
+     * message that carries it.
+     *
+     * @param {object} link - {name, url}: the document's name and where it opens
+     * @returns {void}
+     */
+    insertDocumentLink(link) {
+      if (!this.newEmailDrawer || !link?.url) {
+        return;
+      }
+      this.documentLinks.push(link);
+      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.keptInside.linked'), 'info');
+      if (this.editorLive) {
+        this.flushDocumentLinks();
+      }
+    },
+    /**
+     * Writes the links waiting for the editor at its caret, each its document's name,
+     * escaped: the editor filters nothing it is given.
+     * <p>
+     * The editor takes the focus to insert. A focus that was elsewhere -- the recipients
+     * field a new mail opens on, while the Documents menu's document arrives -- is given
+     * back, so what the user types next still goes where they were typing.
+     *
+     * @returns {void}
+     */
+    flushDocumentLinks() {
+      const editor = this.$refs.emailContent?.editor;
+      if (!editor || !this.documentLinks.length) {
+        return;
+      }
+      const focusedOutside = !editor.focusManager?.hasFocus && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+      this.documentLinks.splice(0).forEach(link => {
+        editor.insertHtml(`<a href="${escapeHtml(link.url)}">${escapeHtml(link.name || link.url)}</a>&nbsp;`);
+      });
+      editor.fire('change');
+      if (focusedOutside?.isConnected) {
+        focusedOutside.focus();
+      }
+    },
+    /**
      * The ids of the stored files a body points at, which is what makes a picture
      * inline rather than an attachment. Read from the text because the text is where
      * the answer lives: delete the picture from the message and it stops being inline,
@@ -1593,6 +1653,8 @@ export default {
      * @returns {void}
      */
     openOnDraft(draft, scheduled) {
+      this.editorLive = false;
+      this.documentLinks = [];
       this.scheduledEdit = null;
       this.resumingScheduled = !!scheduled;
       // The files the draft was stored with, as chips the user can see and remove.
@@ -1621,7 +1683,22 @@ export default {
       this.$nextTick(() => this.measureEditorMaxHeight());
       this.$nextTick(() => {
         this.savedSignature = this.composeSignature();
+        this.reviveMountedEditor();
       });
+    },
+    /**
+     * Makes an editor still mounted live again once the starting point is stamped: a
+     * composer opened again while it shows gets no new ready from its editor, so a
+     * document link would otherwise wait for one that never comes. A new editor says
+     * when it is live itself (onEditorReady).
+     *
+     * @returns {void}
+     */
+    reviveMountedEditor() {
+      if (this.$refs.emailContent?.editor) {
+        this.editorLive = true;
+        this.flushDocumentLinks();
+      }
     },
     /**
      * The drawer's heading for the three ways it can be opened.
@@ -2024,6 +2101,9 @@ export default {
       this.email.attachments = [];
       this.attachments = [];
       this.editorMaxHeight = 0;
+      // The editor goes with its v-if; the next one says when it is live.
+      this.editorLive = false;
+      this.documentLinks = [];
       this.quoteSource = null;
       this.quoteBaseline = null;
       this.scheduleMenu = false;
@@ -2243,6 +2323,10 @@ export default {
           const taken = !!this.quoteSource && !!editor;
           this.quoteBaseline = taken ? quotedOriginalOf(editor.getData()) : null;
           this.quoteBaselineReady = taken;
+          // After the stamp: a link that waited for the editor is an edit of the
+          // starting point, which the draft then saves like anything typed.
+          this.editorLive = true;
+          this.flushDocumentLinks();
         }
       });
     },
