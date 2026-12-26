@@ -36,13 +36,14 @@
       <ul class="ps-4">
         <li
           v-for="(condition, index) in filter.conditions"
-          :key="`condition-${index}`">
+          :key="`condition-${index}`"
+          style="line-height: inherit;">
           <span style="white-space: pre-wrap;">{{ conditionLabel(condition) }}</span>
         </li>
       </ul>
       <div class="mt-2">{{ $t('AiAgentChat.mailFilter.then') }}</div>
       <ul class="ps-4">
-        <li v-if="assisted">
+        <li v-if="assisted" style="line-height: inherit;">
           {{ $t('AiAgentChat.mailFilter.assistant') }}
           <div
             v-if="filter.assistant_instruction"
@@ -56,10 +57,11 @@
         </li>
         <li
           v-for="(filterAction, index) in filter.actions"
-          :key="`action-${index}`">
+          :key="`action-${index}`"
+          style="line-height: inherit;">
           <span style="white-space: pre-wrap;">{{ actionLabel(filterAction) }}</span>
         </li>
-        <li v-if="filter.stop_processing">{{ $t('AiAgentChat.mailFilter.stop') }}</li>
+        <li v-if="filter.stop_processing" style="line-height: inherit;">{{ $t('AiAgentChat.mailFilter.stop') }}</li>
       </ul>
       <div v-if="action === 'create' && !filter.enabled" class="mt-2">
         {{ $t('AiAgentChat.mailFilter.createdOff') }}
@@ -78,7 +80,9 @@
           <span>{{ warning }}</span>
         </div>
       </template>
-      <div v-if="previewLabel" class="text-subtitle mt-2">{{ previewLabel }}</div>
+      <div v-if="previewLabel" class="mt-2">
+        <span class="text-subtitle">{{ previewLabel }}</span>
+      </div>
       <div v-if="card.agreementAsked" class="mt-2">
         {{ $t('AiAgentChat.mailFilter.agreement') }}
       </div>
@@ -161,7 +165,7 @@ export default {
     },
   },
   created() {
-    this.readCard().then(card => this.card = card).finally(() => this.loading = false);
+    this.readCard().then(card => this.show(card)).finally(() => this.loading = false);
   },
   methods: {
     /**
@@ -171,6 +175,18 @@ export default {
      */
     readCard() {
       return getMailFilterCard(this.toolName, this.toolExecution?.toolInput || {}).catch(() => null);
+    },
+    /**
+     * Shows the card, or tells the page that holds it that there is nothing to confirm.
+     *
+     * @param {object|null} card the card's data, null when it can't be read
+     * @returns {void}
+     */
+    show(card) {
+      this.card = card;
+      if (!card) {
+        this.$emit('unreadable', this.toolExecution?.id);
+      }
     },
     /**
      * Whether approving still does what the card shows: reads it again, and shows the
@@ -185,7 +201,7 @@ export default {
       const shown = this.card;
       const card = await this.readCard();
       const same = !!shown && !!card && this.approved(shown) === this.approved(card);
-      this.card = card;
+      this.show(card);
       this.changed = !same;
       return same;
     },
@@ -203,6 +219,9 @@ export default {
      */
     conditionLabel(condition) {
       const field = condition.field === 'HEADER' ? condition.header : this.$t(`AiAgentChat.mailFilter.field.${condition.field}`);
+      if (condition.operator === 'MATCHES_DOMAIN') {
+        return this.$t(`AiAgentChat.mailFilter.condition.domain.${condition.field}`, {0: condition.value});
+      }
       const operator = this.$t(`AiAgentChat.mailFilter.operator.${condition.operator}`);
       if (condition.operator === 'IS_TRUE' || condition.operator === 'IS_FALSE') {
         return this.$t('AiAgentChat.mailFilter.condition.flag', {0: field, 1: operator});
