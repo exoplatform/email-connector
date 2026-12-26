@@ -173,7 +173,7 @@ export default {
         return this.$t('AiAgentChat.mailFilter.preview.notPreviewable');
       }
       if (!preview.total) {
-        return this.$t('AiAgentChat.mailFilter.preview.none');
+        return this.$t(this.filter.enabled ? 'AiAgentChat.mailFilter.preview.none' : 'AiAgentChat.mailFilter.preview.none.off');
       }
       const label = `AiAgentChat.mailFilter.preview.${preview.approximate ? 'approximate' : 'exact'}`;
       return this.$t(preview.scanned === 1 ? `${label}.one` : label, {0: preview.total, 1: preview.scanned});
