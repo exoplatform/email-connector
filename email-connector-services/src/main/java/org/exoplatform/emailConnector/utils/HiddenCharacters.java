@@ -122,11 +122,24 @@ public final class HiddenCharacters {
   }
 
   /**
+   * @param text a text, or null
+   * @return it with ordinary spaces in place of those that look the same
+   */
+  public static String withOrdinarySpaces(String text) {
+    return text == null ? null
+                        : text.codePoints()
+                              .map(character -> Character.getType(character) == Character.SPACE_SEPARATOR ? ' ' : character)
+                              .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                              .toString();
+  }
+
+  /**
    * @param character a character
-   * @return whether it is a space, one that doesn't break a line included
+   * @return whether it is a space, one that doesn't break a line included, or a control
+   *         character, which trimming a text removes as well
    */
   private static boolean isSpace(int character) {
-    return Character.isWhitespace(character) || Character.isSpaceChar(character);
+    return character < ' ' || Character.isWhitespace(character) || Character.isSpaceChar(character);
   }
 
   /**
@@ -211,10 +224,8 @@ public final class HiddenCharacters {
       return false;
     }
     int next = characters[index + 1];
-    if (isSelector(previous) && index > 1) {
-      previous = characters[index - 2];
-    }
-    return isPicture(previous) && isPicture(next) || isShaped(letterAt(characters, index - 1)) && isShaped(next);
+    int place = isSelector(previous) && index > 1 ? index - 2 : index - 1;
+    return isPicture(characters[place]) && isPicture(next) || isShaped(letterAt(characters, place)) && isShaped(next);
   }
 
   /**

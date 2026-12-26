@@ -184,11 +184,18 @@ export default {
       }
       const shown = this.card;
       const card = await this.readCard();
-      const same = !!shown && !!card
-        && JSON.stringify([shown.filter, shown.agreementAsked]) === JSON.stringify([card.filter, card.agreementAsked]);
+      const same = !!shown && !!card && this.approved(shown) === this.approved(card);
       this.card = card;
       this.changed = !same;
       return same;
+    },
+    /**
+     * @param {object} card a card's data
+     * @returns {string} what approving it agrees to: not the filter's activity, which each
+     *          new mail may change
+     */
+    approved(card) {
+      return JSON.stringify([{...card.filter, matches: null, problem: null}, card.agreementAsked]);
     },
     /**
      * @param {object} condition a condition

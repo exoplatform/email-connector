@@ -472,7 +472,8 @@ public class EmailFilterRequestService {
       MailFilterConditionModel condition = requested.get(i);
       String field = upper(condition.field());
       String operator = upper(condition.operator());
-      String value = condition.value();
+      // A mail server compares the spaces as they are, and most mails hold ordinary ones.
+      String value = HiddenCharacters.withOrdinarySpaces(condition.value());
       boolean exoOnly = EXO_FIELDS.contains(field);
       if (!exoOnly && !ServerRule.FIELDS.contains(field)) {
         throw new MailFilterRefusedException("conditions[" + i + "].field is not one a filter reads. Fields: "

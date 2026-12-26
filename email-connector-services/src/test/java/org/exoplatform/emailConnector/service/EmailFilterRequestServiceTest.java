@@ -578,8 +578,21 @@ public class EmailFilterRequestServiceTest {
       assertRefused(blank, "need assistant_instruction");
     }
 
+    Map<String, Object> control = creation("Bills", from("acme"), List.of());
+    control.put("assistant_instruction", "\u0001");
+    assertRefused(control, "The filter does nothing");
+
     own.add(filter(12, "News\u200F"));
     assertRefused(creation("News", from("acme"), star), "already has a filter with this name");
+    assertRefused(creation("\u0001News", from("acme"), star), "already has a filter with this name");
+    assertEquals("Facture : 12",
+                 service.card(MailFilterRequest.CREATE,
+                              USERNAME,
+                              MailFilterRequest.of(creation("Bills", from("Facture\u00A0:\u202F12"), star)))
+                        .filter()
+                        .conditions()
+                        .get(0)
+                        .value());
     Map<String, Object> category = Map.of("type", "ADD_CATEGORY", "category", "Impor\u200Btant");
     MailFilterModel shown = service.card(MailFilterRequest.CREATE,
                                          USERNAME,
