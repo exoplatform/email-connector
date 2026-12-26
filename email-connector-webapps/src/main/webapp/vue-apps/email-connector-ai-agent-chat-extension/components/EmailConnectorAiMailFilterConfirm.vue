@@ -47,12 +47,13 @@
           {{ $t('AiAgentChat.mailFilter.assistant') }}
           <div
             v-if="filter.assistant_instruction"
-            class="text-subtitle"
             style="white-space: pre-wrap; max-height: 160px; overflow: auto;"
-            tabindex="0">{{ filter.assistant_instruction }}</div>
-          <div v-if="outputs" class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.outputs', {0: outputs}) }}</div>
-          <div v-if="filter.assistant_suggests_actions" class="text-subtitle">
-            {{ $t('AiAgentChat.mailFilter.assistant.suggests') }}
+            tabindex="0"><span class="text-subtitle">{{ filter.assistant_instruction }}</span></div>
+          <div v-if="outputs">
+            <span class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.outputs', {0: outputs}) }}</span>
+          </div>
+          <div v-if="filter.assistant_suggests_actions">
+            <span class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.suggests') }}</span>
           </div>
         </li>
         <li
@@ -101,7 +102,7 @@ import { getMailFilterCard } from '../js/MailFilterCardService.js';
 /**
  * The approval card of the mail filter tools (EXO-98315). It shows the filter as the
  * server reads the call, never the assistant's own words; every value is text. While the
- * filter can't be read, Confirm does nothing.
+ * filter can't be read, Confirm is disabled.
  */
 export default {
   props: {
