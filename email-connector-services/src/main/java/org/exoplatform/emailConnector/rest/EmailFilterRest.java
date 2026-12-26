@@ -32,11 +32,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.emailConnector.exception.ForwardingRefusedException;
+import org.exoplatform.emailConnector.exception.MailFilterOutdatedException;
 import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnsupportedException;
@@ -141,7 +143,8 @@ public class EmailFilterRest {
           + "with its folders and categories by name, whether approving also agrees that eXo manages the server's filters, and "
           + "how many mails of the inbox match. Changes nothing. Own mailbox only.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "400", description = "The change would be refused") })
+      @ApiResponse(responseCode = "400", description = "The change would be refused"),
+      @ApiResponse(responseCode = "409", description = "The filter is no longer as the assistant read it") })
   public MailFilterCard getChangeCard(HttpServletRequest request,
                                       @Parameter(description = "The tool the assistant called")
                                       @PathVariable("tool")
@@ -149,6 +152,35 @@ public class EmailFilterRest {
                                       @RequestBody
                                       Map<String, Object> arguments) {
     return read(() -> emailFilterRequestService.card(tool, request.getRemoteUser(), MailFilterRequest.of(arguments)));
+  }
+
+  /**
+   * Records the agreement the approval card of an assistant's change asks for, as the
+   * caller confirms it.
+   *
+   * @param request the HTTP request, carrying the authenticated user
+   * @param tool the tool the assistant called
+   * @param arguments its arguments
+   */
+  @PostMapping("/card/{tool}/agreement")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  @Secured("users")
+  @Operation(summary = "Records that the caller agrees that eXo manages the server's filters", method = "POST",
+      description = "Sent by the approval card that asks for it, when the caller confirms. The filter itself is not changed. "
+          + "Nothing is recorded when the change would be refused, or doesn't need it. Own mailbox only.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "204", description = "Recorded, or not needed"),
+      @ApiResponse(responseCode = "400", description = "The change would be refused"),
+      @ApiResponse(responseCode = "409", description = "The filter is no longer as the assistant read it") })
+  public void agreeToChange(HttpServletRequest request,
+                            @Parameter(description = "The tool the assistant called")
+                            @PathVariable("tool")
+                            String tool,
+                            @RequestBody
+                            Map<String, Object> arguments) {
+    read(() -> {
+      emailFilterRequestService.agree(tool, request.getRemoteUser(), MailFilterRequest.of(arguments));
+      return null;
+    });
   }
 
   /**
@@ -997,6 +1029,8 @@ public class EmailFilterRest {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
     } catch (IllegalAccessException e) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+    } catch (MailFilterOutdatedException e) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
     } catch (IllegalArgumentException e) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
     }

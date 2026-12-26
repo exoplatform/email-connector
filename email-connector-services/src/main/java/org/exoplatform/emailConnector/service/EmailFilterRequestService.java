@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.emailConnector.exception.MailFilterOutdatedException;
 import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
 import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
@@ -202,7 +203,24 @@ public class EmailFilterRequestService {
   }
 
   /**
-   * Makes an approved change, every check made again.
+   * Records the agreement the approval card of a change asks for, once the user confirms
+   * it there. Only the card's own request does it, never the assistant's call. Nothing is
+   * recorded for a change that would be refused, nor for one that doesn't need it.
+   *
+   * @param tool the tool called, one of {@link MailFilterRequest}'s
+   * @param username the user
+   * @param request the change
+   * @throws MailFilterRefusedException when the change would be refused
+   */
+  public void agree(String tool, String username, MailFilterRequest request) {
+    if (prepare(tool, username, request).agreement()) {
+      emailServerRuleService.recordConsent(username);
+    }
+  }
+
+  /**
+   * Makes an approved change, every check made again. It never agrees for the user that
+   * eXo manages their mail server's filters: it is refused when that isn't recorded.
    *
    * @param tool the tool called, one of {@link MailFilterRequest}'s
    * @param username the user
@@ -212,6 +230,9 @@ public class EmailFilterRequestService {
    */
   public MailFilterModel apply(String tool, String username, MailFilterRequest request) {
     MailFilterChange prepared = prepare(tool, username, request);
+    if (prepared.agreement()) {
+      throw new MailFilterRefusedException(MESSAGES.get(EmailServerRuleService.CONSENT_REQUIRED));
+    }
     EmailFilter filter = prepared.filter();
     String ref = prepared.ref();
     Long id = prepared.id();
@@ -224,7 +245,7 @@ public class EmailFilterRequestService {
           emailServerRuleService.deleteRule(username, null, ref, false);
         }
       } else if (filter.isEnabled() || MailFilterRequest.CREATE.equals(tool)) {
-        saved = emailFilterService.saveRouted(username, null, filter, ref, id, prepared.agreement(), false);
+        saved = emailFilterService.saveRouted(username, null, filter, ref, id, false, false);
       } else if (ref == null) {
         saved = emailFilterService.turnOffFilter(username, id);
       } else {
@@ -307,7 +328,7 @@ public class EmailFilterRequestService {
     if (!EmailFilter.KIND_SERVER.equals(planned.getKind()) && own.size() >= EmailFilterService.MAX_FILTERS) {
       throw new IllegalArgumentException(EmailFilterService.TOO_MANY);
     }
-    return new MailFilterChange(planned, null, null, agreement(username, planned, request), names);
+    return new MailFilterChange(planned, null, null, agreement(username, planned), names);
   }
 
   /**
@@ -330,8 +351,8 @@ public class EmailFilterRequestService {
     }
     MailFilterChange stored = stored(username, request);
     if (stored.filter().isEnabled() == request.enabled()) {
-      throw new MailFilterRefusedException(request.enabled() ? "This filter is already on: tell the user."
-                                                             : "This filter is already off: tell the user.");
+      throw new MailFilterOutdatedException(request.enabled() ? "This filter is already on: tell the user."
+                                                              : "This filter is already off: tell the user.");
     }
     EmailFilter filter = stored.filter();
     filter.setEnabled(request.enabled());
@@ -342,7 +363,7 @@ public class EmailFilterRequestService {
     planned.setId(filter.getId());
     planned.setServerRuleRef(filter.getServerRuleRef());
     planned.setProvided(filter.isProvided());
-    return new MailFilterChange(planned, stored.id(), stored.ref(), agreement(username, planned, request), stored.names());
+    return new MailFilterChange(planned, stored.id(), stored.ref(), agreement(username, planned), stored.names());
   }
 
   /**
@@ -375,11 +396,11 @@ public class EmailFilterRequestService {
       filter = own.stream().filter(candidate -> filterId.equals(EXO_PREFIX + candidate.getId())).findFirst().orElse(null);
     }
     if (filter == null) {
-      throw new MailFilterRefusedException("filter_id names none of the user's filters: read them with list_mail_filters and "
+      throw new MailFilterOutdatedException("filter_id names none of the user's filters: read them with list_mail_filters and "
           + "pass the filter_id it gives.");
     }
     if (!revision(filter).equals(request.revision()) || !HiddenCharacters.readAlike(filter.getName(), request.name())) {
-      throw new MailFilterRefusedException("revision or name is not this filter's as it is now: read it again with "
+      throw new MailFilterOutdatedException("revision or name is not this filter's as it is now: read it again with "
           + "list_mail_filters, pass both exactly as it gives them, and tell the user if the filter changed.");
     }
     boolean server = filterId.startsWith(SERVER_PREFIX);
@@ -435,27 +456,17 @@ public class EmailFilterRequestService {
   }
 
   /**
-   * Whether approving the change also agrees that eXo manages the user's filters on their
-   * mail server, which is asked once. The request says it, so that the card the user
-   * approves shows it.
+   * Whether the change needs the user's agreement that eXo manages the filters on their
+   * mail server, which is asked once and isn't recorded yet.
    *
    * @param username the user
    * @param filter the filter, its kind set
-   * @param request the change
    * @return true when the card asks for it
-   * @throws MailFilterRefusedException when the request says otherwise
    */
-  private boolean agreement(String username, EmailFilter filter, MailFilterRequest request) {
+  private boolean agreement(String username, EmailFilter filter) {
     boolean written = EmailFilter.KIND_SERVER.equals(filter.getKind())
         || EmailFilter.KIND_HOP.equals(filter.getKind()) && filter.isEnabled();
-    boolean needed = written && !emailServerRuleService.hasConsented(username);
-    if (needed && !request.mailServerAgreement()) {
-      throw new MailFilterRefusedException(MESSAGES.get(EmailServerRuleService.CONSENT_REQUIRED));
-    }
-    if (!needed && request.mailServerAgreement()) {
-      throw new MailFilterRefusedException("mail_server_agreement is not needed here: call again without it.");
-    }
-    return needed;
+    return written && !emailServerRuleService.hasConsented(username);
   }
 
   /**
@@ -869,7 +880,7 @@ public class EmailFilterRequestService {
     messages.put(EmailServerRuleService.OWN_MAILBOX_ONLY, "Mail filters are for the user's own mailbox only.");
     messages.put(EmailServerRuleService.CONSENT_REQUIRED,
                  "This filter runs on the user's mail server, and they haven't agreed yet that eXo manages filters there. Call "
-                     + "again with mail_server_agreement true: the approval card then asks for their agreement too.");
+                     + "again: the approval card asks for their agreement.");
     messages.put(EmailServerRuleService.FOLDER_NOT_MIRRORED,
                  "eXo doesn't follow this folder yet: the user turns its sync on in the Email app first.");
     messages.put(EmailServerRuleService.FOLDER_UNRESOLVED, "The folder is no longer in the user's mailbox: ask for another one.");

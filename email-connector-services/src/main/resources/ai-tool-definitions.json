@@ -808,10 +808,6 @@
           "enabled": {
             "type": "boolean",
             "description": "false to create it turned off. Default true."
-          },
-          "mail_server_agreement": {
-            "type": "boolean",
-            "description": "Leave it out, unless a refusal asks for it: true makes the card also ask the user to agree that eXo manages filters on their mail server."
           }
         },
         "required": ["name", "conditions"]
@@ -847,10 +843,6 @@
           "enabled": {
             "type": "boolean",
             "description": "true to turn it on, false to turn it off."
-          },
-          "mail_server_agreement": {
-            "type": "boolean",
-            "description": "As in create_mail_filter: leave it out, unless a refusal asks for it."
           }
         },
         "required": ["filter_id", "revision", "name", "enabled"]

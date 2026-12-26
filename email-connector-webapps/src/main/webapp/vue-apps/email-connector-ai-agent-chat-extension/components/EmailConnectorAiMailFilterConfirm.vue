@@ -27,7 +27,7 @@
       color="primary"
       indeterminate />
     <div v-else-if="!card" role="alert">
-      {{ $t('AiAgentChat.mailFilter.unreadable') }}
+      {{ $t(outdated ? 'AiAgentChat.mailFilter.outdated' : 'AiAgentChat.mailFilter.unreadable') }}
     </div>
     <template v-else>
       <div>{{ $t(`AiAgentChat.mailFilter.question.${action}`) }}</div>
@@ -97,7 +97,7 @@
   </div>
 </template>
 <script>
-import { getMailFilterCard } from '../js/MailFilterCardService.js';
+import { agreeToMailFilter, getMailFilterCard } from '../js/MailFilterCardService.js';
 
 /**
  * The approval card of the mail filter tools (EXO-98315). It shows the filter as the
@@ -115,6 +115,8 @@ export default {
     card: null,
     loading: true,
     changed: false,
+    /** Whether the filter is no longer as the assistant read it: the call can't be made. */
+    outdated: false,
   }),
   computed: {
     // The tool's name comes as the method's or in snake case.
@@ -175,7 +177,15 @@ export default {
      * @returns {Promise<object|null>} the card's data, null when it can't be read
      */
     readCard() {
-      return getMailFilterCard(this.toolName, this.toolExecution?.toolInput || {}).catch(() => null);
+      return getMailFilterCard(this.toolName, this.toolExecution?.toolInput || {})
+        .then(card => {
+          this.outdated = false;
+          return card;
+        })
+        .catch(error => {
+          this.outdated = !!error?.outdated;
+          return null;
+        });
     },
     /**
      * Shows the card, and tells the page that holds it whether there is nothing to confirm:
@@ -190,7 +200,8 @@ export default {
     },
     /**
      * Whether approving still does what the card shows: reads it again, and shows the
-     * new state instead of confirming when it changed.
+     * new state instead of confirming when it changed. The agreement the card asks for is
+     * recorded then, and only then: the assistant's call never gives it.
      *
      * @returns {Promise<boolean>} true when the call may be confirmed
      */
@@ -200,9 +211,20 @@ export default {
       }
       const shown = this.card;
       const card = await this.readCard();
-      const same = !!shown && !!card && this.approved(shown) === this.approved(card);
+      const same = !!shown && !!card
+        && this.approved(shown) === this.approved(card)
+        && (shown.agreementAsked || !card.agreementAsked);
       this.show(card);
       this.changed = !same;
+      if (same && card.agreementAsked) {
+        try {
+          await agreeToMailFilter(this.toolName, this.toolExecution?.toolInput || {});
+        } catch (error) {
+          this.outdated = !!error?.outdated;
+          this.show(null);
+          return false;
+        }
+      }
       return same;
     },
     /**
@@ -211,7 +233,7 @@ export default {
      *          new mail may change
      */
     approved(card) {
-      return JSON.stringify([{...card.filter, matches: null, problem: null}, card.agreementAsked]);
+      return JSON.stringify({...card.filter, matches: null, problem: null});
     },
     /**
      * @param {object} condition a condition

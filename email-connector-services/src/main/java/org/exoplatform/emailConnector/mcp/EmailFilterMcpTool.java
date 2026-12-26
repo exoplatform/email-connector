@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.emailConnector.model.MailFilterActionModel;
 import org.exoplatform.emailConnector.model.MailFilterConditionModel;
 import org.exoplatform.emailConnector.model.MailFilterListModel;
@@ -74,8 +75,6 @@ public class EmailFilterMcpTool implements McpToolPlugin {
    * @param assistantSuggestsActions whether the assistant may suggest actions
    * @param stopProcessing whether the filters after it are skipped
    * @param enabled false to create it turned off
-   * @param mailServerAgreement true when the card must also ask the user's agreement that
-   *          eXo manages filters on their mail server
    * @return the filter as saved
    */
   public MailFilterModel createMailFilter(String name,
@@ -86,8 +85,7 @@ public class EmailFilterMcpTool implements McpToolPlugin {
                                           List<String> assistantOutputs,
                                           Boolean assistantSuggestsActions,
                                           Boolean stopProcessing,
-                                          Boolean enabled,
-                                          Boolean mailServerAgreement) {
+                                          Boolean enabled) {
     MailFilterRequest request = new MailFilterRequest(null,
                                                       null,
                                                       StringUtils.stripToNull(name),
@@ -98,9 +96,8 @@ public class EmailFilterMcpTool implements McpToolPlugin {
                                                       assistantOutputs == null ? List.of() : assistantOutputs,
                                                       Boolean.TRUE.equals(assistantSuggestsActions),
                                                       Boolean.TRUE.equals(stopProcessing),
-                                                      enabled,
-                                                      Boolean.TRUE.equals(mailServerAgreement));
-    return emailFilterRequestService.apply(MailFilterRequest.CREATE, getCurrentUserName(), request);
+                                                      enabled);
+    return apply(MailFilterRequest.CREATE, request);
   }
 
   /**
@@ -110,17 +107,13 @@ public class EmailFilterMcpTool implements McpToolPlugin {
    * @param revision its digest, as listed
    * @param name its name, as listed
    * @param enabled true to turn it on, false to turn it off
-   * @param mailServerAgreement as for a creation
    * @return the filter as saved
    */
   public MailFilterModel setMailFilterEnabled(String filterId,
                                               String revision,
                                               String name,
-                                              Boolean enabled,
-                                              Boolean mailServerAgreement) {
-    return emailFilterRequestService.apply(MailFilterRequest.SET_ENABLED,
-                                           getCurrentUserName(),
-                                           change(filterId, revision, name, enabled, mailServerAgreement));
+                                              Boolean enabled) {
+    return apply(MailFilterRequest.SET_ENABLED, change(filterId, revision, name, enabled));
   }
 
   /**
@@ -132,9 +125,21 @@ public class EmailFilterMcpTool implements McpToolPlugin {
    * @return the filter as it was
    */
   public MailFilterModel deleteMailFilter(String filterId, String revision, String name) {
-    return emailFilterRequestService.apply(MailFilterRequest.DELETE,
-                                           getCurrentUserName(),
-                                           change(filterId, revision, name, null, null));
+    return apply(MailFilterRequest.DELETE, change(filterId, revision, name, null));
+  }
+
+  /**
+   * Makes an approved change. The call's database session stays open while its card waits:
+   * it is restarted first, so that the filters and the user's agreement are read as they
+   * are now.
+   *
+   * @param tool the tool called
+   * @param request the change
+   * @return the filter as saved, or as it was when deleted
+   */
+  private MailFilterModel apply(String tool, MailFilterRequest request) {
+    RequestLifeCycle.restartTransaction();
+    return emailFilterRequestService.apply(tool, getCurrentUserName(), request);
   }
 
   /**
@@ -142,14 +147,12 @@ public class EmailFilterMcpTool implements McpToolPlugin {
    * @param revision its digest
    * @param name its name
    * @param enabled its new state, or null
-   * @param mailServerAgreement whether the card asks the agreement, or null
    * @return the change of an existing filter
    */
   private static MailFilterRequest change(String filterId,
                                           String revision,
                                           String name,
-                                          Boolean enabled,
-                                          Boolean mailServerAgreement) {
+                                          Boolean enabled) {
     return new MailFilterRequest(StringUtils.stripToNull(filterId),
                                  StringUtils.stripToNull(revision),
                                  StringUtils.stripToNull(name),
@@ -160,8 +163,7 @@ public class EmailFilterMcpTool implements McpToolPlugin {
                                  List.of(),
                                  false,
                                  false,
-                                 enabled,
-                                 Boolean.TRUE.equals(mailServerAgreement));
+                                 enabled);
   }
 
 }

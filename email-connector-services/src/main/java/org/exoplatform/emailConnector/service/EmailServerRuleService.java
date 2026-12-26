@@ -652,6 +652,15 @@ public class EmailServerRuleService {
     if (!consent) {
       throw new IllegalArgumentException(CONSENT_REQUIRED);
     }
+    recordConsent(username);
+  }
+
+  /**
+   * Records that the caller agreed that eXo manages rules on their mail server.
+   *
+   * @param username the caller, who agreed in their own request
+   */
+  public void recordConsent(String username) {
     settingService.set(Context.USER.id(username),
                        UserEmailSettingService.EMAIL_CONNECTOR_SCOPE,
                        CONSENT_SETTING_KEY,

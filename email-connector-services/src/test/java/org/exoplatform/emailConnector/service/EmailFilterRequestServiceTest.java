@@ -52,6 +52,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.emailConnector.exception.MailFilterOutdatedException;
 import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
 import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
@@ -268,25 +269,75 @@ public class EmailFilterRequestServiceTest {
   }
 
   /**
-   * The agreement on the server's filters is asked on the card, once: refused when
-   * needed and not said, and when said and not needed; passed on only when asked.
+   * The agreement on the server's filters is asked on the card, once, and only the card's
+   * own request records it: the assistant's call is refused without it, whatever it sends,
+   * and never gives it.
    *
    * @throws Exception never
    */
   @Test
-  void theAgreementIsAskedOnTheCardOnce() throws Exception {
+  void theAgreementIsAskedOnTheCardOnceAndNeverGivenByTheCall() throws Exception {
     kind = EmailFilter.KIND_SERVER;
     when(emailServerRuleService.hasConsented(USERNAME)).thenReturn(false);
     Map<String, Object> arguments = creation("Bills", from("acme"), List.of(Map.of("type", "STAR")));
-    assertRefused(arguments, "mail_server_agreement true");
-
     arguments.put("mail_server_agreement", true);
-    assertTrue(service.card(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments)).agreementAsked());
-    service.apply(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments));
-    verify(emailFilterService).saveRouted(eq(USERNAME), isNull(), any(), isNull(), isNull(), eq(true), eq(false));
+    MailFilterRequest request = MailFilterRequest.of(arguments);
+
+    service.check(MailFilterRequest.CREATE, USERNAME, request);
+    assertTrue(service.card(MailFilterRequest.CREATE, USERNAME, request).agreementAsked());
+    MailFilterRefusedException refused = assertThrows(MailFilterRefusedException.class,
+                                                      () -> service.apply(MailFilterRequest.CREATE, USERNAME, request));
+    assertTrue(refused.getMessage().contains("haven't agreed yet"), refused.getMessage());
+    verify(emailFilterService, never()).saveRouted(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean());
+    verify(emailServerRuleService, never()).recordConsent(any());
+
+    service.agree(MailFilterRequest.CREATE, USERNAME, request);
+    verify(emailServerRuleService).recordConsent(USERNAME);
 
     when(emailServerRuleService.hasConsented(USERNAME)).thenReturn(true);
-    assertRefused(arguments, "not needed here");
+    assertFalse(service.card(MailFilterRequest.CREATE, USERNAME, request).agreementAsked());
+    service.apply(MailFilterRequest.CREATE, USERNAME, request);
+    verify(emailFilterService).saveRouted(eq(USERNAME), isNull(), any(), isNull(), isNull(), eq(false), eq(false));
+    service.agree(MailFilterRequest.CREATE, USERNAME, request);
+    verify(emailServerRuleService).recordConsent(any());
+  }
+
+  /**
+   * No agreement is recorded for a change that would be refused, nor for a filter eXo runs
+   * itself.
+   */
+  @Test
+  void noAgreementIsRecordedForARefusedChangeOrAFilterOfEXo() {
+    lenient().when(emailServerRuleService.hasConsented(USERNAME)).thenReturn(false);
+    MailFilterRequest own = MailFilterRequest.of(creation("Bills", from("acme"), List.of(Map.of("type", "STAR"))));
+    service.agree(MailFilterRequest.CREATE, USERNAME, own);
+
+    kind = EmailFilter.KIND_SERVER;
+    MailFilterRequest refused = MailFilterRequest.of(creation("Bills", List.of(), List.of(Map.of("type", "STAR"))));
+    assertThrows(MailFilterRefusedException.class, () -> service.agree(MailFilterRequest.CREATE, USERNAME, refused));
+    verify(emailServerRuleService, never()).recordConsent(any());
+  }
+
+  /**
+   * A filter changed, deleted or already in the state asked is told apart from the other
+   * refusals: the card says so.
+   */
+  @Test
+  void aFilterNoLongerAsItWasReadIsToldApart() {
+    EmailFilter filter = filter(11, "Bills");
+    own.add(filter);
+    String revision = EmailFilterRequestService.revision(filter);
+    Map<String, Object> arguments = new HashMap<>(Map.of("filter_id", "exo:11", "revision", revision, "name", "Bills"));
+    arguments.put("enabled", filter.isEnabled());
+    MailFilterRequest already = MailFilterRequest.of(arguments);
+    assertThrows(MailFilterOutdatedException.class, () -> service.card(MailFilterRequest.SET_ENABLED, USERNAME, already));
+
+    MailFilterRequest deletion = MailFilterRequest.of(Map.of("filter_id", "exo:11", "revision", revision, "name", "Bills"));
+    service.card(MailFilterRequest.DELETE, USERNAME, deletion);
+    filter.setName("Bills, renamed");
+    assertThrows(MailFilterOutdatedException.class, () -> service.card(MailFilterRequest.DELETE, USERNAME, deletion));
+    own.clear();
+    assertThrows(MailFilterOutdatedException.class, () -> service.card(MailFilterRequest.DELETE, USERNAME, deletion));
   }
 
   /**
@@ -498,12 +549,12 @@ public class EmailFilterRequestServiceTest {
    */
   @Test
   void theCardAndTheCallReadTheSameChange() {
-    MailFilterRequest sent = MailFilterRequest.of(Map.of("filter_id", " exo:1", "match_all", false, "mail_server_agreement", "true"));
-    MailFilterRequest received = MailFilterRequest.of(Map.of("filterId", " exo:1", "matchAll", false, "mailServerAgreement", true));
+    MailFilterRequest sent = MailFilterRequest.of(Map.of("filter_id", " exo:1", "match_all", false, "stop_processing", "true"));
+    MailFilterRequest received = MailFilterRequest.of(Map.of("filterId", " exo:1", "matchAll", false, "stopProcessing", true));
     assertEquals(sent, received);
     assertEquals("exo:1", sent.filterId());
     assertFalse(sent.matchAll());
-    assertTrue(sent.mailServerAgreement());
+    assertTrue(sent.stopProcessing());
     assertNull(sent.enabled());
     assertEquals("Invoices", new MailFilterActionModel("MOVE_TO_FOLDER", " Invoices", null, null).folder());
     for (Map<String, Object> twice : List.<Map<String, Object>> of(Map.of("enabled_", true, "enabled", false),

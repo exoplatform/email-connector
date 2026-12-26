@@ -66,6 +66,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.emailConnector.exception.MailFilterOutdatedException;
 import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
 import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
@@ -210,6 +211,27 @@ public class EmailFilterRestTest {
                                                                    .content("{}")
                                                                    .contentType(MediaType.APPLICATION_JSON))
            .andExpect(status().isBadRequest());
+  }
+
+  /**
+   * The agreement a card asks for is recorded for the caller; a filter that is no longer as
+   * it was read is a 409, for the card and for its agreement (EXO-98315).
+   */
+  @Test
+  void theCardsAgreementIsTheCallersAndAnOutdatedFilterIsAConflict() throws Exception {
+    mockMvc.perform(post(FILTERS_PATH + "/card/create_mail_filter/agreement").with(testSimpleUser())
+                                                                             .content("{\"name\":\"Bills\"}")
+                                                                             .contentType(MediaType.APPLICATION_JSON))
+           .andExpect(status().isNoContent());
+    verify(emailFilterRequestService).agree(eq("create_mail_filter"), eq(SIMPLE_USER), argThat(asked -> "Bills".equals(asked.name())));
+
+    MailFilterOutdatedException outdated = new MailFilterOutdatedException("changed");
+    doThrow(outdated).when(emailFilterRequestService).card(anyString(), anyString(), any());
+    doThrow(outdated).when(emailFilterRequestService).agree(anyString(), anyString(), any());
+    for (String path : List.of("/card/delete_mail_filter", "/card/delete_mail_filter/agreement")) {
+      mockMvc.perform(post(FILTERS_PATH + path).with(testSimpleUser()).content("{}").contentType(MediaType.APPLICATION_JSON))
+             .andExpect(status().isConflict());
+    }
   }
 
   /**

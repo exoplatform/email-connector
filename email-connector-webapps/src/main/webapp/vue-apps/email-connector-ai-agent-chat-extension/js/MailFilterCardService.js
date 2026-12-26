@@ -23,10 +23,33 @@
  *          or delete_mail_filter
  * @param {object} toolInput - its arguments
  * @returns {Promise<object>} the filter, whether the user's agreement is asked and how
- *          many mails match
+ *          many mails match; refused with an error whose `outdated` tells that the filter
+ *          is no longer as the assistant read it
  */
 export function getMailFilterCard(toolName, toolInput) {
-  return fetch(`/email-connector/rest/email-box/filters/card/${encodeURIComponent(toolName)}`, {
+  return post(toolName, toolInput).then(resp => resp.json());
+}
+
+/**
+ * Records that the user agrees that eXo manages the filters on their mail server, as they
+ * confirm the card that asks for it.
+ *
+ * @param {string} toolName - the tool called
+ * @param {object} toolInput - its arguments
+ * @returns {Promise<Response>} resolved once recorded
+ */
+export function agreeToMailFilter(toolName, toolInput) {
+  return post(toolName, toolInput, '/agreement');
+}
+
+/**
+ * @param {string} toolName - the tool called
+ * @param {object} toolInput - its arguments
+ * @param {string} [path] - what is asked about the call; its card by default
+ * @returns {Promise<Response>} the answer
+ */
+function post(toolName, toolInput, path = '') {
+  return fetch(`/email-connector/rest/email-box/filters/card/${encodeURIComponent(toolName)}${path}`, {
     method: 'POST',
     credentials: 'include',
     headers: {
@@ -35,8 +58,10 @@ export function getMailFilterCard(toolName, toolInput) {
     body: JSON.stringify(toolInput),
   }).then(resp => {
     if (!resp?.ok) {
-      throw new Error('The mail filter could not be read');
+      const error = new Error('The mail filter could not be read');
+      error.outdated = resp?.status === 409;
+      throw error;
     }
-    return resp.json();
+    return resp;
   });
 }

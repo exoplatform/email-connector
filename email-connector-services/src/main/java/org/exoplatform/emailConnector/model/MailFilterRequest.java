@@ -45,8 +45,6 @@ import io.meeds.mcp.server.util.McpToolUtils;
  * @param assistantSuggestsActions whether the assistant may suggest actions
  * @param stopProcessing whether the filters after it are skipped
  * @param enabled whether the filter runs once changed; null when not said
- * @param mailServerAgreement whether approving agrees that eXo manages the user's filters
- *          on their mail server
  */
 public record MailFilterRequest(String filterId,
                                 String revision,
@@ -58,8 +56,7 @@ public record MailFilterRequest(String filterId,
                                 List<String> assistantOutputs,
                                 boolean assistantSuggestsActions,
                                 boolean stopProcessing,
-                                Boolean enabled,
-                                boolean mailServerAgreement) {
+                                Boolean enabled) {
 
   /** The largest whole number a page reads without rounding it. */
   private static final long    MAX_NUMBER  = (1L << 53) - 1;
@@ -93,7 +90,6 @@ public record MailFilterRequest(String filterId,
    * @param assistantSuggestsActions as declared
    * @param stopProcessing as declared
    * @param enabled as declared
-   * @param mailServerAgreement as declared
    */
   public MailFilterRequest {
     filterId = StringUtils.stripToNull(filterId);
@@ -159,8 +155,7 @@ public record MailFilterRequest(String filterId,
                                  outputs,
                                  Boolean.TRUE.equals(flag(values, "assistantSuggestsActions")),
                                  Boolean.TRUE.equals(flag(values, "stopProcessing")),
-                                 flag(values, "enabled"),
-                                 Boolean.TRUE.equals(flag(values, "mailServerAgreement")));
+                                 flag(values, "enabled"));
   }
 
   /**
