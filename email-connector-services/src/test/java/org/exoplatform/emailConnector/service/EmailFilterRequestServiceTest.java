@@ -528,6 +528,8 @@ public class EmailFilterRequestServiceTest {
     }
     assertEquals("One\n\nTwo\n\nThree\nFour",
                  MailFilterRequest.of(Map.of("assistantInstruction", "One\n\n \n\t\n\nTwo\n\nThree\nFour")).assistantInstruction());
+    assertEquals("One Two\n        Three",
+                 MailFilterRequest.of(Map.of("assistantInstruction", "One" + "\u00A0".repeat(300) + "Two\n        Three")).assistantInstruction());
     for (Object unclear : List.of(1, "yes")) {
       Map<String, Object> arguments = Map.of("enabled", unclear);
       assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(arguments));
@@ -565,6 +567,19 @@ public class EmailFilterRequestServiceTest {
     assertRefused(asked, "don't show");
 
     assertRefused(creation("Bills", from("acme"), List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "acme"))), "several folders");
+    own.add(filter(12, "News\u200F"));
+    assertRefused(creation("News", from("acme"), star), "already has a filter with this name");
+    Map<String, Object> category = Map.of("type", "ADD_CATEGORY", "category", "Impor\u200Btant");
+    MailFilterModel shown = service.card(MailFilterRequest.CREATE,
+                                         USERNAME,
+                                         MailFilterRequest.of(creation("Bills",
+                                                                       List.of(Map.of("field", "CATEGORY", "operator", "EQUALS", "value", "Impor\u200Btant")),
+                                                                       List.of(category))))
+                                   .filter();
+    assertEquals("Important", shown.conditions().get(0).value());
+    assertEquals("Important", shown.actions().get(0).category());
+    when(emailFolderService.getFolders(USERNAME)).thenReturn(List.of(folder(5, "Bills", "Bills", true), folder(6, "Bi\u200Blls", "Bi\u200Blls", true)));
+    assertRefused(creation("Pay", from("acme"), List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Bills"))), "look the same");
     when(emailFolderService.getFolders(USERNAME)).thenReturn(List.of(folder(1, "In\u200Bvoices", "INBOX/In\u200Bvoices", true)));
     assertEquals("In\u200Bvoices", folderShownFor("In\u200Bvoices"));
     assertEquals("In\u200Bvoices", folderShownFor("Invoices"));

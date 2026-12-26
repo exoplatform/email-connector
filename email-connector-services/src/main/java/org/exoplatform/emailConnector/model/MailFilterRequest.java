@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
+import org.exoplatform.emailConnector.utils.HiddenCharacters;
 
 import io.meeds.mcp.server.util.McpToolUtils;
 
@@ -63,6 +64,9 @@ public record MailFilterRequest(String filterId,
   /** The largest whole number a page reads without rounding it. */
   private static final long    MAX_NUMBER  = (1L << 53) - 1;
 
+  /** More spaces in a row than an indented line needs. */
+  private static final Pattern LONG_SPACES = Pattern.compile("\\h{9,}+");
+
   /** More than one blank line in a row. */
   private static final Pattern BLANK_LINES = Pattern.compile("\\R(?:\\h*+\\R){2,}+");
 
@@ -94,12 +98,13 @@ public record MailFilterRequest(String filterId,
   public MailFilterRequest {
     filterId = StringUtils.stripToNull(filterId);
     revision = StringUtils.stripToNull(revision);
-    name = StringUtils.stripToNull(name);
+    name = HiddenCharacters.withoutOuterSpaces(name);
     conditions = conditions == null ? List.of() : conditions;
     actions = actions == null ? List.of() : actions;
     assistantInstruction = StringUtils.stripToNull(assistantInstruction);
     if (assistantInstruction != null) {
-      // Blank lines could push its end out of the card's sight.
+      // Blank lines, or spaces that wrap into some, could push its end out of the card's sight.
+      assistantInstruction = LONG_SPACES.matcher(assistantInstruction).replaceAll(" ");
       assistantInstruction = BLANK_LINES.matcher(assistantInstruction).replaceAll("\n\n");
     }
     assistantOutputs = assistantOutputs == null ? List.of() : assistantOutputs.stream().map(StringUtils::stripToNull).toList();

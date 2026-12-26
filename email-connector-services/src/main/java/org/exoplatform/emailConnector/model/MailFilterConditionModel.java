@@ -18,6 +18,8 @@ package org.exoplatform.emailConnector.model;
 
 import org.apache.commons.lang3.StringUtils;
 
+import org.exoplatform.emailConnector.utils.HiddenCharacters;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 
@@ -47,7 +49,7 @@ public record MailFilterConditionModel(String field, String operator, String val
   public MailFilterConditionModel {
     field = StringUtils.stripToNull(field);
     operator = StringUtils.stripToNull(operator);
-    value = StringUtils.stripToNull(value);
+    value = HiddenCharacters.withoutOuterSpaces(value);
     header = StringUtils.stripToNull(header);
   }
 }

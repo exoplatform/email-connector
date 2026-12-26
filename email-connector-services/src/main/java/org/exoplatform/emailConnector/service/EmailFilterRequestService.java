@@ -428,7 +428,7 @@ public class EmailFilterRequestService {
     } catch (ServerRuleUnavailableException e) {
       LOG.debug("The mail server's filter names of user {} can't be read: {}", username, e.getMessage());
     }
-    if (taken.stream().anyMatch(name::equalsIgnoreCase)) {
+    if (taken.stream().anyMatch(other -> HiddenCharacters.readAlike(other, name))) {
       throw new MailFilterRefusedException("The user already has a filter with this name: read it with list_mail_filters. If "
           + "it does what they want, tell them; otherwise choose another name.");
     }
@@ -605,6 +605,11 @@ public class EmailFilterRequestService {
     }
     if (!named.get(0).isSyncEnabled()) {
       throw new MailFilterRefusedException(MESSAGES.get(EmailServerRuleService.FOLDER_NOT_MIRRORED));
+    }
+    String label = labels.get(named.get(0).getKey());
+    if (labels.values().stream().filter(other -> HiddenCharacters.lookSame(other, label)).count() > 1) {
+      throw new MailFilterRefusedException("actions[" + index + "].folder names one of two folders whose names look the same, so "
+          + "the user couldn't check it: they rename one of them in the Email app.");
     }
     return named.get(0).getKey();
   }

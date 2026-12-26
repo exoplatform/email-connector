@@ -17,6 +17,7 @@
 package org.exoplatform.emailConnector.utils;
 
 import java.lang.Character.UnicodeScript;
+import java.text.Normalizer;
 import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
@@ -30,6 +31,9 @@ public final class HiddenCharacters {
   private static final int                ZERO_WIDTH_NON_JOINER = 0x200C;
 
   private static final int                ZERO_WIDTH_JOINER     = 0x200D;
+
+  /** Follows a digit or a sign and its selector to draw a key. */
+  private static final int                KEYCAP                = 0x20E3;
 
   /** Those that are no format character for Unicode: fillers, a blank pattern, a joiner. */
   private static final Set<Integer>       BLANKS                = Set.of(0x034F,
@@ -90,16 +94,55 @@ public final class HiddenCharacters {
   }
 
   /**
+   * @param one a name, or null
+   * @param other another, or null
+   * @return whether a reader sees the very same name
+   */
+  public static boolean lookSame(String one, String other) {
+    return StringUtils.equals(visible(one), visible(other));
+  }
+
+  /**
    * @param text a text, or null
-   * @return it without its hidden characters nor the spaces around it
+   * @return it without the spaces around it, of any kind; null when nothing is left
+   */
+  public static String withoutOuterSpaces(String text) {
+    if (text == null) {
+      return null;
+    }
+    int start = 0;
+    int end = text.length();
+    while (start < end && isSpace(text.charAt(start))) {
+      start++;
+    }
+    while (end > start && isSpace(text.charAt(end - 1))) {
+      end--;
+    }
+    return start == end ? null : text.substring(start, end);
+  }
+
+  /**
+   * @param character a character
+   * @return whether it is a space, one that doesn't break a line included
+   */
+  private static boolean isSpace(int character) {
+    return Character.isWhitespace(character) || Character.isSpaceChar(character);
+  }
+
+  /**
+   * @param text a text, or null
+   * @return it as it shows: without its hidden characters nor the spaces around it, every
+   *         space the same, and an accent written one way
    */
   private static String visible(String text) {
     return text == null ? null
-                        : text.codePoints()
-                              .filter(character -> !isHidden(character))
-                              .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                              .toString()
-                              .strip();
+                        : Normalizer.normalize(text, Normalizer.Form.NFC)
+                                    .codePoints()
+                                    .filter(character -> !isHidden(character))
+                                    .map(character -> isSpace(character) ? ' ' : character)
+                                    .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                                    .toString()
+                                    .strip();
   }
 
   /**
@@ -107,7 +150,16 @@ public final class HiddenCharacters {
    * @return whether it doesn't show by itself
    */
   private static boolean isHidden(int character) {
-    return Character.getType(character) == Character.FORMAT || BLANKS.contains(character) || isSelector(character);
+    return Character.getType(character) == Character.FORMAT || BLANKS.contains(character) || isSelector(character)
+        || isReserved(character);
+  }
+
+  /**
+   * @param character a character
+   * @return whether Unicode keeps its place for characters that don't show, given or not yet
+   */
+  private static boolean isReserved(int character) {
+    return character == 0x2065 || character >= 0xFFF0 && character <= 0xFFF8 || character >= 0xE0000 && character <= 0xE0FFF;
   }
 
   /**
@@ -115,8 +167,23 @@ public final class HiddenCharacters {
    * @return whether it selects how the one before it is drawn
    */
   private static boolean isSelector(int character) {
-    return character >= 0xFE00 && character <= 0xFE0F || character >= 0xE0100 && character <= 0xE01EF
-        || character >= 0x180B && character <= 0x180D || character == 0x180F;
+    return isCommonSelector(character) || isMongolianSelector(character);
+  }
+
+  /**
+   * @param character a character
+   * @return whether it is a selector for emojis or ideographs
+   */
+  private static boolean isCommonSelector(int character) {
+    return character >= 0xFE00 && character <= 0xFE0F || character >= 0xE0100 && character <= 0xE01EF;
+  }
+
+  /**
+   * @param character a character
+   * @return whether it is a selector for Mongolian letters
+   */
+  private static boolean isMongolianSelector(int character) {
+    return character >= 0x180B && character <= 0x180D || character == 0x180F;
   }
 
   /**
@@ -130,9 +197,12 @@ public final class HiddenCharacters {
     }
     int character = characters[index];
     int previous = characters[index - 1];
-    if (isSelector(character)) {
-      return Character.isEmoji(previous) || Character.isIdeographic(previous)
-          || UnicodeScript.of(previous) == UnicodeScript.MONGOLIAN && !isHidden(previous);
+    if (isMongolianSelector(character)) {
+      return UnicodeScript.of(previous) == UnicodeScript.MONGOLIAN && !isHidden(previous);
+    } else if (isCommonSelector(character)) {
+      boolean emojiStyle = character == 0xFE0E || character == 0xFE0F;
+      boolean keycap = index + 1 < characters.length && characters[index + 1] == KEYCAP && Character.isEmoji(previous);
+      return Character.isIdeographic(previous) || emojiStyle && (isPicture(previous) || keycap);
     }
     if (character != ZERO_WIDTH_JOINER && character != ZERO_WIDTH_NON_JOINER || index == characters.length - 1) {
       return false;
