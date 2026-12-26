@@ -16524,6 +16524,87 @@ public class EmailBoxServiceTest {
   }
 
   /**
+   * EXO-98432 -- a search with no criterion that asks for the newest messages answers with
+   * the folder's, newest first, cut at the limit and counted over the whole folder, without
+   * a SEARCH and with one batched fetch of the page only; the same search that does not ask
+   * for them is refused before the server is reached, on the server's route and on the
+   * copy's.
+   */
+  @Test
+  void aSearchWithNoCriterionAnswersWithTheNewestMessagesOnlyWhenAsked() throws Exception {
+    when(userEmailSettingService.getUserEmailSetting(TEST_USER)).thenReturn(userEmailSetting());
+    when(userEmailSettingService.canConnect(anyLong(), anyString())).thenReturn(true);
+    EmailSearchCriteria none = new EmailSearchCriteria();
+    assertEquals("emailConnector.search.criteriaRequired",
+                 assertThrows(IllegalArgumentException.class,
+                              () -> emailBoxService.searchEmails(TEST_USER, none, "INBOX", 2)).getMessage());
+    assertEquals("emailConnector.search.criteriaRequired",
+                 assertThrows(IllegalArgumentException.class,
+                              () -> emailBoxService.searchCachedFolder(TEST_USER, none, "INBOX", 2)).getMessage());
+    verify(userEmailSettingService, never()).connect(anyString(), anyString());
+
+    Store store = mock(Store.class);
+    when(userEmailSettingService.connect(anyString(), anyString())).thenReturn(store);
+    Folder inbox = mock(Folder.class, withSettings().extraInterfaces(UIDFolder.class));
+    when(store.getFolder("INBOX")).thenReturn(inbox);
+    Date now = new Date();
+    MimeMessage oldest = searchHit("first", "alice@example.com", new Date(now.getTime() - 2000), true);
+    MimeMessage middle = searchHit("second", "bob@example.com", new Date(now.getTime() - 1000), false);
+    MimeMessage newest = searchHit("third", "carol@example.com", now, false);
+    when(inbox.getMessageCount()).thenReturn(500);
+    when(inbox.getMessages(301, 500)).thenReturn(new Message[] { oldest, middle, newest });
+    when(((UIDFolder) inbox).getUID(middle)).thenReturn(12L);
+    when(((UIDFolder) inbox).getUID(newest)).thenReturn(13L);
+    when(emailBoxStorage.getCachedEmailIds(TEST_USER, "INBOX", List.of(12L, 13L))).thenReturn(Map.of(13L, 113L));
+    EmailSearchCriteria asked = new EmailSearchCriteria();
+    asked.setNewestWithoutCriterion(true);
+
+    EmailSearchResultPage page = emailBoxService.searchEmails(TEST_USER, asked, "INBOX", 2);
+
+    assertEquals(List.of(13L, 12L), page.getResults().stream().map(EmailSearchResult::getMailRemoteId).toList(), "newest first, two of them");
+    assertEquals(113L, page.getResults().get(0).getEmailId(), "a synced one names its row");
+    assertEquals(500, page.getTotalMatches(), "the folder's messages");
+    assertEquals(0, page.getScanned());
+    verify(inbox, never()).search(any(SearchTerm.class));
+    ArgumentCaptor<Message[]> fetched = ArgumentCaptor.forClass(Message[].class);
+    verify(inbox, times(1)).fetch(fetched.capture(), any(FetchProfile.class));
+    assertEquals(List.of(middle, newest), List.of(fetched.getValue()), "the page only");
+  }
+
+  /**
+   * EXO-98432 -- in a mailbox shared with the user, a search with no criterion that asks
+   * for the newest messages reads the user's copy of the folder, newest first, counted over
+   * that copy; one that does not ask is refused, and a folder that is not shared with the
+   * user is refused before its copy is read.
+   */
+  @Test
+  void aSearchOfASharedMailboxWithNoCriterionReadsItsCopysNewest() throws Exception {
+    when(userEmailSettingService.getUserEmailSetting(TEST_USER)).thenReturn(userEmailSetting());
+    when(userEmailSettingService.canConnect(1L, TEST_USER)).thenReturn(true);
+    when(emailDelegationService.delegationOf(TEST_USER, "CUSTOM:8")).thenReturn(aSharedMailboxRow());
+    when(emailBoxStorage.getEmailsForSearchInFolders(TEST_USER, List.of("CUSTOM:8"), false))
+      .thenReturn(List.of(mirrored(1L, "Old", "a@acme.com", true, 3),
+                          mirrored(2L, "New", "b@acme.com", false, 1),
+                          mirrored(3L, "Middle", "c@acme.com", true, 2)));
+    EmailSearchCriteria asked = new EmailSearchCriteria();
+    asked.setNewestWithoutCriterion(true);
+
+    EmailSearchResultPage page = emailBoxService.searchSharedMailboxMirror(TEST_USER, "CUSTOM:8", asked, 2);
+
+    assertEquals(List.of(2L, 3L), page.getResults().stream().map(EmailSearchResult::getMailRemoteId).toList());
+    assertEquals(3, page.getTotalMatches());
+    verify(userEmailSettingService, never()).connect(anyString(), anyString());
+    assertEquals("emailConnector.search.criteriaRequired",
+                 assertThrows(IllegalArgumentException.class,
+                              () -> emailBoxService.searchSharedMailboxMirror(TEST_USER, "CUSTOM:8", new EmailSearchCriteria(), 2)).getMessage());
+    when(emailDelegationService.delegationOf(TEST_USER, "CUSTOM:9")).thenReturn(null);
+    assertEquals("emailConnector.folder.notBrowsable",
+                 assertThrows(IllegalArgumentException.class,
+                              () -> emailBoxService.searchSharedMailboxMirror(TEST_USER, "CUSTOM:9", asked, 2)).getMessage());
+    verify(emailBoxStorage, never()).getEmailsForSearchInFolders(eq(TEST_USER), eq(List.of("CUSTOM:9")), anyBoolean());
+  }
+
+  /**
    * EXO-90838 -- the attachment criterion never reaches the mail server: alone, it
    * examines the folder's newest messages without a SEARCH; with other criteria, the
    * newest matches of their SEARCH. Either way the hits are the messages eXo would list

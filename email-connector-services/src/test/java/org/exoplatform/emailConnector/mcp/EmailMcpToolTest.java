@@ -32,7 +32,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -41,9 +43,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.method.MethodToolCallback;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
@@ -542,16 +547,111 @@ class EmailMcpToolTest {
     verify(emailBoxService).searchEmails(eq(USERNAME), eq(queryCriteria("invoice")), eq(MailFolder.ARCHIVE), anyInt());
   }
 
+  /**
+   * A message code tells a model nothing about what to change: the refusal is said in words.
+   */
   @Test
   void searchEmailsTranslatesAMessageCodeIntoSomethingAModelCanAct() throws Exception {
     when(emailBoxService.searchEmails(eq(USERNAME), any(EmailSearchCriteria.class), any(), anyInt()))
-                                                                                                       .thenThrow(new IllegalArgumentException("emailConnector.search.criteriaRequired"));
+                                                                                                       .thenThrow(new IllegalArgumentException("emailConnector.folder.notBrowsable"));
 
     IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
-                                                   () -> emailMcpTool.searchEmails(null, null, null, null, null, null, null, null, null, null, null));
-    // A message code tells a model nothing about what to change.
-    assertFalse(thrown.getMessage().contains("emailConnector."));
-    assertTrue(thrown.getMessage().contains("query"));
+                                                   () -> emailMcpTool.searchEmails("invoice", null, null, null, "TRASH", null, null, null, null, null, null));
+    assertEquals("folder must be one of INBOX, SENT or ARCHIVE.", thrown.getMessage());
+  }
+
+  /**
+   * EXO-98432 -- with no criterion, blank ones and unread = false counting as none, the
+   * search asks for the newest emails of the folder named, INBOX by default, and its answer
+   * says that nothing was searched for; with a criterion it does neither.
+   */
+  @Test
+  void aSearchWithNoCriterionAsksForTheNewestEmailsAndSaysSo() throws Exception {
+    when(emailBoxService.searchEmails(eq(USERNAME), any(EmailSearchCriteria.class), any(), anyInt())).thenReturn(newestPage());
+    EmailSearchCriteria newest = new EmailSearchCriteria();
+    newest.setNewestWithoutCriterion(true);
+
+    EmailSearchResultsModel none = emailMcpTool.searchEmails(null, null, null, null, "INBOX", 5, null, null, null, null, null);
+    verify(emailBoxService).searchEmails(USERNAME, newest, MailFolder.INBOX, 5);
+    assertEquals(EmailMcpTool.NO_CRITERION_NOTICE, none.getNotice());
+    assertEquals(500, none.getTotalMatches());
+    assertEquals(List.of("Lunch"), none.getResults().stream().map(EmailSearchHitModel::getSubject).toList());
+
+    EmailSearchResultsModel blanks = emailMcpTool.searchEmails("", "", false, null, " sent ", 5, null, "", "", "", "");
+    ArgumentCaptor<EmailSearchCriteria> blank = ArgumentCaptor.forClass(EmailSearchCriteria.class);
+    verify(emailBoxService).searchEmails(eq(USERNAME), blank.capture(), eq(MailFolder.SENT), eq(5));
+    assertTrue(blank.getValue().isNewestWithoutCriterion());
+    assertFalse(blank.getValue().hasCriterion());
+    assertEquals(EmailMcpTool.NO_CRITERION_NOTICE, blanks.getNotice());
+
+    emailMcpTool.searchEmails(null, null, null, null, "archive", 5, null, null, null, null, null);
+    verify(emailBoxService).searchEmails(USERNAME, newest, MailFolder.ARCHIVE, 5);
+
+    EmailSearchResultsModel endless = emailMcpTool.searchEmails(null, null, null, null, "sent", 7, null, null, null, "9999-12-31", null);
+    verify(emailBoxService).searchEmails(USERNAME, newest, MailFolder.SENT, 7);
+    assertEquals(EmailMcpTool.NO_CRITERION_NOTICE, endless.getNotice(), "a last day that excludes nothing narrows nothing");
+
+    EmailSearchResultsModel searched = emailMcpTool.searchEmails("lunch", null, null, null, null, 5, null, null, null, null, null);
+    verify(emailBoxService).searchEmails(USERNAME, queryCriteria("lunch"), MailFolder.INBOX, 5);
+    assertNull(searched.getNotice());
+    assertFalse(new ObjectMapper().writeValueAsString(searched).contains("notice"), "absent from the answer of a search");
+  }
+
+  /**
+   * EXO-98432 -- a criterion the tool does not declare is dropped by the binding of the
+   * call's arguments before the tool runs: called as the model calls it, with
+   * {@code {"subject":"invoice"}}, the search answers with the newest emails and with the
+   * line saying that no criterion was received, so they are not taken for invoices.
+   */
+  @Test
+  void anUnknownCriterionGetsTheNewestEmailsWithTheLineSayingNothingWasSearched() throws Exception {
+    when(emailBoxService.searchEmails(eq(USERNAME), any(EmailSearchCriteria.class), eq(MailFolder.INBOX), anyInt())).thenReturn(newestPage());
+    Method method = Arrays.stream(EmailMcpTool.class.getMethods())
+                          .filter(candidate -> "searchEmails".equals(candidate.getName()))
+                          .findFirst()
+                          .orElseThrow();
+    MethodToolCallback searchEmails = MethodToolCallback.builder()
+                                                        .toolDefinition(ToolDefinition.builder()
+                                                                                      .name("search_emails")
+                                                                                      .description("search")
+                                                                                      .inputSchema("{\"type\":\"object\"}")
+                                                                                      .build())
+                                                        .toolMethod(method)
+                                                        .toolObject(emailMcpTool)
+                                                        .build();
+
+    JsonNode answer = JsonMapper.builder().build().readTree(searchEmails.call("{\"subject\":\"invoice\"}"));
+
+    assertEquals("Lunch", answer.path("results").path(0).path("subject").asString());
+    String notice = answer.path("notice").asString();
+    assertTrue(notice.startsWith("No criterion narrowing the search was received, so nothing was searched for"), notice);
+    assertTrue(notice.contains("Do not present them as emails matching what the user asked to find"), notice);
+    assertTrue(JsonMapper.builder().build().readTree(searchEmails.call("{\"query\":\"lunch\"}")).path("notice").isMissingNode(),
+               "a criterion the tool declares is received");
+  }
+
+  /**
+   * EXO-98432 -- in a mailbox shared with the user, a search with no criterion asks for the
+   * newest emails of the user's copy of it and says that nothing was searched for; a folder
+   * that is not in that copy is refused, never answered.
+   */
+  @Test
+  void aSharedMailboxSearchWithNoCriterionReadsItsCopyAndSaysSo() throws Exception {
+    SharedMailboxEntry share = givenAliceShares();
+    when(emailDelegationService.getMirroredFolderKey(USERNAME, share, "INBOX")).thenReturn(SHARED_INBOX);
+    when(emailDelegationService.getMirroredFolderKey(USERNAME, share, "SENT")).thenReturn(null);
+    EmailSearchCriteria newest = new EmailSearchCriteria();
+    newest.setNewestWithoutCriterion(true);
+    when(emailBoxService.searchSharedMailboxMirror(USERNAME, SHARED_INBOX, newest, 5)).thenReturn(newestPage());
+
+    EmailSearchResultsModel answer = emailMcpTool.searchEmails(null, null, null, null, null, 5, OWNER_MAILBOX, null, null, null, null);
+
+    assertEquals(EmailMcpTool.NO_CRITERION_NOTICE, answer.getNotice());
+    assertEquals(1, answer.getResults().size());
+    assertThrows(IllegalArgumentException.class,
+                 () -> emailMcpTool.searchEmails(null, null, null, null, "SENT", 5, OWNER_MAILBOX, null, null, null, null));
+    verify(emailBoxService, times(1)).searchSharedMailboxMirror(any(), any(), any(EmailSearchCriteria.class), anyInt());
+    verify(emailBoxService, never()).searchEmails(any(), any(EmailSearchCriteria.class), any(), anyInt());
   }
 
   /**
@@ -1654,6 +1754,20 @@ class EmailMcpToolTest {
     EmailSearchCriteria criteria = new EmailSearchCriteria();
     criteria.setQuery(query);
     return criteria;
+  }
+
+  /** One email of a folder that holds 500, as the service answers a search. */
+  private static EmailSearchResultPage newestPage() {
+    return new EmailSearchResultPage(List.of(new EmailSearchResult(42L,
+                                                                   MailFolder.INBOX,
+                                                                   "Lunch",
+                                                                   new EmailSender("Alice", "alice@example.com", null, null),
+                                                                   new Date(),
+                                                                   false,
+                                                                   false,
+                                                                   false,
+                                                                   null)),
+                                     500);
   }
 
   /**

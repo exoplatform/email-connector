@@ -18,6 +18,8 @@ package org.exoplatform.emailConnector.mcp.model;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import lombok.AllArgsConstructor;
@@ -37,7 +39,17 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class EmailSearchResultsModel {
 
-  /** How many messages matched on the server, however many are returned below. */
+  /**
+   * Says that no criterion narrowed the search, so that the results are the folder's
+   * newest emails and match nothing (EXO-98432); absent from any other answer.
+   */
+  @JsonInclude(Include.NON_NULL)
+  private String                    notice;
+
+  /**
+   * How many messages matched on the server, however many are returned below; how many
+   * the folder holds when no criterion narrowed the search.
+   */
   @JsonProperty("total_matches")
   private int                       totalMatches;
 

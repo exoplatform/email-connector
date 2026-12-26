@@ -89,6 +89,11 @@ public class EmailSearchCriteria {
   // the sent mail carries.
   private String     messageId;
 
+  // Whether a search with no criterion answers with the folder's newest messages instead of
+  // being refused with emailConnector.search.criteriaRequired (EXO-98432): set by the
+  // assistant's mailbox search only.
+  private boolean    newestWithoutCriterion;
+
   /**
    * Whether at least one criterion is set: a search with none would list the whole
    * folder, which is what the folder's own list is for.

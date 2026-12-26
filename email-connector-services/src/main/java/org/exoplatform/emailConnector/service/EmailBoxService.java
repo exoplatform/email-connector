@@ -7733,7 +7733,8 @@ public class EmailBoxService {
    * @param username the reader
    * @param folderKey the shared folder's key, as
    *          {@link EmailDelegationService#getMirroredFolderKey} resolved it
-   * @param criteria what to match, at least one criterion
+   * @param criteria what to match, at least one criterion unless they ask for the folder's
+   *          newest messages without one
    * @param limit how many hits to return, newest first
    * @return the newest matching mirrored messages and how many matched
    * @throws IllegalAccessException if the user may not read their mailbox
@@ -7913,7 +7914,8 @@ public class EmailBoxService {
   /**
    * Refuses the criteria no search can answer (EXO-90838): a day that is not one, a
    * negative age window, a date range that ends before it starts, and no criterion at
-   * all. Called once the caller's access is checked, so a refusal answers first.
+   * all, unless the caller asked for the folder's newest messages in that case
+   * (EXO-98432). Called once the caller's access is checked, so a refusal answers first.
    *
    * @param criteria the criteria
    * @throws IllegalArgumentException {@code emailConnector.search.invalidDate} for a day
@@ -7924,7 +7926,7 @@ public class EmailBoxService {
    *           silently -- {@code emailConnector.search.invalidDateRange} when the day
    *           before which messages are kept is not after the day from which they are,
    *           {@code emailConnector.search.criteriaRequired} when nothing narrows the
-   *           search
+   *           search and the criteria do not ask for the newest messages then
    */
   static void validateSearchCriteria(EmailSearchCriteria criteria) {
     if (criteria.isInvalidDay() || !isSearchableDay(criteria.getAfter()) || !isSearchableDay(criteria.getBefore())) {
@@ -7936,7 +7938,7 @@ public class EmailBoxService {
     if (criteria.getAfter() != null && criteria.getBefore() != null && !criteria.getAfter().isBefore(criteria.getBefore())) {
       throw new IllegalArgumentException("emailConnector.search.invalidDateRange");
     }
-    if (!criteria.hasCriterion()) {
+    if (!criteria.hasCriterion() && !criteria.isNewestWithoutCriterion()) {
       throw new IllegalArgumentException("emailConnector.search.criteriaRequired");
     }
   }
@@ -16975,7 +16977,8 @@ public class EmailBoxService {
    * message eXo has not synced never matches it.
    *
    * @param username the mailbox owner
-   * @param criteria what to match, at least one criterion
+   * @param criteria what to match, at least one criterion unless they ask for the folder's
+   *          newest messages without one
    * @param folder the folder to search: INBOX, SENT or ARCHIVE, or a searchable folder
    *          of a mailbox shared with the user
    * @param limit how many hits to return
@@ -17050,8 +17053,9 @@ public class EmailBoxService {
         found = searchTerm == null || categorized.length == 0 ? categorized
                                                                : searchFolder(remoteFolder, searchTerm, categorized);
       } else {
-        // The attachment criterion alone leaves no term: the newest messages of the folder
-        // are examined instead (see below), never the whole folder.
+        // The attachment criterion alone leaves no term, nor does a search with no criterion
+        // that asks for the newest messages (EXO-98432): the newest messages of the folder
+        // are taken instead (see below), never the whole folder.
         found = searchTerm == null ? newestMessages(remoteFolder, ATTACHMENT_SCAN_LIMIT) : searchFolder(remoteFolder, searchTerm, null);
       }
       if (found != null && found.length > 0 && StringUtils.isNotBlank(criteria.getMessageId())) {
@@ -17066,7 +17070,7 @@ public class EmailBoxService {
       if (found == null || found.length == 0) {
         return new EmailSearchResultPage(List.of(), 0);
       }
-      // The attachment criterion alone counts the folder; any other search, its matches.
+      // A search with no term counts the folder; any other search, its matches.
       int totalMatches = searchTerm == null && restrictedUids == null ? remoteFolder.getMessageCount() : found.length;
       int scanned = 0;
       Message[] page;
@@ -17698,7 +17702,8 @@ public class EmailBoxService {
 
   /**
    * The newest messages of an open folder, by sequence number, without a SEARCH: what a
-   * search with the attachment criterion alone examines.
+   * search with the attachment criterion alone examines, and what a search with no
+   * criterion answers with when it may (EXO-98432).
    *
    * @param folder the open folder
    * @param count how many at most
