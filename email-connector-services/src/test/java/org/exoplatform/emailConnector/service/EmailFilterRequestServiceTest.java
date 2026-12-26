@@ -38,6 +38,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -501,7 +502,6 @@ public class EmailFilterRequestServiceTest {
     assertFalse(sent.matchAll());
     assertTrue(sent.mailServerAgreement());
     assertNull(sent.enabled());
-    assertEquals(1, MailFilterRequest.of(Map.of("conditions", List.of("junk"))).conditions().size());
     assertEquals("Invoices", new MailFilterActionModel("MOVE_TO_FOLDER", " Invoices", null, null).folder());
     for (Map<String, Object> twice : List.<Map<String, Object>> of(Map.of("enabled_", true, "enabled", false),
                                                                    Map.of("actions_", List.of(), "actions", List.of()),
@@ -509,10 +509,36 @@ public class EmailFilterRequestServiceTest {
       MailFilterRefusedException e = assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(twice));
       assertTrue(e.getMessage().contains("given twice"), e.getMessage());
     }
+    for (Map<String, Object> converted : List.<Map<String, Object>> of(Map.of("actions_", "[{\"type\":\"DELETE\"}]"),
+                                                                       Map.of("actions", List.of("{\"type\":\"DELETE\"}")),
+                                                                       Map.of("conditions", Map.of("field", "FROM")),
+                                                                       Map.of("assistantOutputs", "[\"DRAFT_REPLY\"]"),
+                                                                       Map.of("assistant_instruction", List.of("Reply")),
+                                                                       Map.of("actions", List.of(Map.of("type", List.of("DELETE")))))) {
+      assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(converted), converted.toString());
+    }
     for (Object unclear : List.of(1, "yes")) {
       Map<String, Object> arguments = Map.of("enabled", unclear);
       assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(arguments));
     }
+  }
+
+  /**
+   * Why a filter was turned off is told in words, never as a code.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void whyAFilterWasTurnedOffIsToldInWords() throws Exception {
+    EmailFilter unreadable = filter(11, "Bills");
+    unreadable.setLastError(EmailFilterService.UNREADABLE);
+    EmailFilter failed = filter(12, "News");
+    failed.setLastError("emailConnector.other");
+    when(emailFilterService.readFilters(USERNAME)).thenReturn(List.of(unreadable, failed));
+    List<String> problems = service.list(USERNAME).filters().stream().map(MailFilterModel::problem).filter(Objects::nonNull).toList();
+    assertEquals(2, problems.size());
+    assertTrue(problems.get(0).startsWith("eXo can't read"), problems.get(0));
+    assertTrue(problems.stream().noneMatch(problem -> problem.contains("emailConnector")), problems.toString());
   }
 
   /**

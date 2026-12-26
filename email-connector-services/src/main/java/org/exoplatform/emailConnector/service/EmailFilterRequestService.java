@@ -77,6 +77,9 @@ public class EmailFilterRequestService {
   /** Where the filter runs: in eXo, after each sync. */
   public static final String             ON_EXO           = "EXO";
 
+  /** What the assistant is told of a filter turned off for a reason that has no words. */
+  private static final String            FAILED_FILTER    = "The filter failed, so eXo turned it off.";
+
   /** What the assistant is told of a failure. */
   static final String                    FAILED           = "The mail filters can't be read or changed right now. Read them again with "
       + "list_mail_filters before trying again, or tell the user to try later.";
@@ -679,7 +682,7 @@ public class EmailFilterRequestService {
                                filter.isStopProcessing(),
                                server ? ON_MAIL_SERVER : ON_EXO,
                                server || filter.getId() == null ? null : filter.getMatchCount(),
-                               filter.getLastError(),
+                               filter.getLastError() == null ? null : MESSAGES.getOrDefault(filter.getLastError(), FAILED_FILTER),
                                filter.isProvided() ? Boolean.TRUE : null);
   }
 
@@ -801,6 +804,7 @@ public class EmailFilterRequestService {
   private static Map<String, String> messages() {
     Map<String, String> messages = new LinkedHashMap<>();
     messages.put(EmailFilterService.DISABLED, "Mail filters are switched off on this platform by the administrator. Tell the user.");
+    messages.put(EmailFilterService.UNREADABLE, "eXo can't read this filter any more. The user deletes it, then creates it again.");
     messages.put(EmailServerRuleService.NOT_CONNECTED,
                  "The user has no mailbox connected, so no mail filter. They connect one in their mail settings.");
     messages.put(EmailServerRuleService.NOT_ALLOWED, "The user may no longer use this mail connection. They ask their administrator.");

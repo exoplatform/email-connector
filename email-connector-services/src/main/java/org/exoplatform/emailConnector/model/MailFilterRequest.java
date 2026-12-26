@@ -97,13 +97,13 @@ public record MailFilterRequest(String filterId,
   /**
    * Reads a tool call's arguments as the tool's method receives them: each name folded as
    * the MCP server folds it. Two names of one argument are refused, since the card and the
-   * call could each read the other one. A value of another type than expected reads as
-   * absent, but an entry of a list, which reads as an empty one so that it is refused.
+   * call could each read the other one, and so is a value of another type than expected,
+   * which the call may convert to one the card would not show.
    *
    * @param arguments the arguments, or null
    * @return the request
-   * @throws MailFilterRefusedException when an argument is given twice, or a flag is
-   *           neither true nor false
+   * @throws MailFilterRefusedException when an argument is given twice, or is of another type
+   *           than expected
    */
   public static MailFilterRequest of(Map<String, Object> arguments) {
     Map<String, Object> values = new HashMap<>();
@@ -117,23 +117,21 @@ public record MailFilterRequest(String filterId,
       });
     }
     List<MailFilterConditionModel> conditions = new ArrayList<>();
-    for (Map<?, ?> entry : entries(values.get("conditions"))) {
+    for (Map<?, ?> entry : entries(values, "conditions")) {
       conditions.add(new MailFilterConditionModel(text(entry.get("field")),
                                                   text(entry.get("operator")),
                                                   text(entry.get("value")),
                                                   text(entry.get("header"))));
     }
     List<MailFilterActionModel> actions = new ArrayList<>();
-    for (Map<?, ?> entry : entries(values.get("actions"))) {
+    for (Map<?, ?> entry : entries(values, "actions")) {
       actions.add(new MailFilterActionModel(text(entry.get("type")),
                                             text(entry.get("folder")),
                                             text(entry.get("category")),
                                             text(entry.get("address"))));
     }
     List<String> outputs = new ArrayList<>();
-    if (values.get("assistantOutputs") instanceof List<?> list) {
-      list.forEach(output -> outputs.add(text(output)));
-    }
+    list(values, "assistantOutputs").forEach(output -> outputs.add(text(output)));
     return new MailFilterRequest(text(values.get("filterId")),
                                  text(values.get("revision")),
                                  text(values.get("name")),
@@ -149,25 +147,47 @@ public record MailFilterRequest(String filterId,
   }
 
   /**
-   * @param value a list argument
-   * @return its entries as maps, an entry of another type as an empty map
+   * @param values the arguments
+   * @param name a list argument's name
+   * @return its entries, none when absent
+   * @throws MailFilterRefusedException when it is not a list
    */
-  private static List<Map<?, ?>> entries(Object value) {
+  private static List<?> list(Map<String, Object> values, String name) {
+    Object value = values.get(name);
+    if (value != null && !(value instanceof List<?>)) {
+      throw new MailFilterRefusedException(McpToolUtils.toSnakeCase(name) + " is not a list.");
+    }
+    return value == null ? List.of() : (List<?>) value;
+  }
+
+  /**
+   * @param values the arguments
+   * @param name a list argument's name
+   * @return its entries as maps
+   * @throws MailFilterRefusedException when it is not a list of objects
+   */
+  private static List<Map<?, ?>> entries(Map<String, Object> values, String name) {
     List<Map<?, ?>> entries = new ArrayList<>();
-    if (value instanceof List<?> list) {
-      list.forEach(entry -> entries.add(entry instanceof Map<?, ?> map ? map : Map.of()));
+    for (Object entry : list(values, name)) {
+      if (!(entry instanceof Map<?, ?> map)) {
+        throw new MailFilterRefusedException("Each entry of " + McpToolUtils.toSnakeCase(name) + " is an object.");
+      }
+      entries.add(map);
     }
     return entries;
   }
 
   /**
    * @param value a value
-   * @return its text, stripped, or null when absent, blank or structured
+   * @return its text, stripped, or null when absent or blank
+   * @throws MailFilterRefusedException when it is a list or an object
    */
   private static String text(Object value) {
     if (value instanceof String || value instanceof Number || value instanceof Boolean) {
       String text = value.toString().strip();
       return text.isEmpty() ? null : text;
+    } else if (value != null) {
+      throw new MailFilterRefusedException("A list or an object is given where a text is expected.");
     }
     return null;
   }

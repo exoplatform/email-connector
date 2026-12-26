@@ -792,6 +792,8 @@ public class SieveRuleEngineTest {
     ServerRule off = new ServerRule(on.ref(), on.name(), false, on.matchAll(), on.conditions(), on.actions(), on.stop());
     assertFalse(engine.saveRule(session, off, null).rules().get(0).enabled());
     assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, on, null));
+    ServerRule edited = new ServerRule(on.ref(), on.name(), false, !on.matchAll(), on.conditions(), on.actions(), on.stop());
+    assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, edited, null), "an edit is no switch-off");
   }
 
   /**
