@@ -50,6 +50,7 @@ import org.exoplatform.emailConnector.model.MailFilterModel;
 import org.exoplatform.emailConnector.model.MailFilterRequest;
 import org.exoplatform.emailConnector.model.MailFolder;
 import org.exoplatform.emailConnector.model.ServerRule;
+import org.exoplatform.emailConnector.utils.HiddenCharacters;
 import org.exoplatform.emailConnector.service.filters.FilterConditionEvaluator;
 import org.exoplatform.emailConnector.service.rules.ForwardingGuard;
 import org.exoplatform.services.log.ExoLogger;
@@ -96,8 +97,8 @@ public class EmailFilterRequestService {
 
   private static final String            ARCHIVE_NAME     = "Archive";
 
-  /** A folder of the user's own called Archive, which is not the mailbox's archive. */
-  private static final String            OWN_ARCHIVE_NAME = "Archive (own folder)";
+  /** Follows the name of a folder of the user's own called Archive, which is not the mailbox's archive. */
+  private static final String            OWN_FOLDER       = " (own folder)";
 
   /** What the assistant's answer does when the request doesn't say. */
   private static final List<String>      DEFAULT_OUTPUTS  = List.of("NOTE");
@@ -292,6 +293,7 @@ public class EmailFilterRequestService {
       throw new MailFilterRefusedException("assistant_outputs and assistant_suggests_actions need assistant_instruction: "
           + "say what the assistant is asked, or leave them out.");
     }
+    checkShown(request);
     checkNewName(username, request.name(), own);
     MailFilterNames names = names(username);
     EmailFilter filter = new EmailFilter();
@@ -376,7 +378,7 @@ public class EmailFilterRequestService {
       throw new MailFilterRefusedException("filter_id names none of the user's filters: read them with list_mail_filters and "
           + "pass the filter_id it gives.");
     }
-    if (!revision(filter).equals(request.revision()) || !StringUtils.equals(filter.getName(), request.name())) {
+    if (!revision(filter).equals(request.revision()) || !HiddenCharacters.readAlike(filter.getName(), request.name())) {
       throw new MailFilterRefusedException("revision or name is not this filter's as it is now: read it again with "
           + "list_mail_filters, pass both exactly as it gives them, and tell the user if the filter changed.");
     }
@@ -386,6 +388,25 @@ public class EmailFilterRequestService {
                         server ? filterId.substring(SERVER_PREFIX.length()) : null,
                         false,
                         names);
+  }
+
+  /**
+   * Refuses a new filter whose card would not show the whole of its texts. A folder's or a
+   * category's name isn't looked at: the card shows the user's own.
+   *
+   * @param request the filter
+   * @throws MailFilterRefusedException when a text holds a character that doesn't show
+   */
+  private static void checkShown(MailFilterRequest request) {
+    boolean hidden = HiddenCharacters.isIn(request.name()) || HiddenCharacters.isIn(request.assistantInstruction())
+        || request.conditions()
+                  .stream()
+                  .filter(condition -> !FilterConditionEvaluator.CATEGORY.equals(upper(condition.field())))
+                  .anyMatch(condition -> HiddenCharacters.isIn(condition.value()) || HiddenCharacters.isIn(condition.header()));
+    if (hidden) {
+      throw new MailFilterRefusedException("A text holds characters that don't show, so the user couldn't check it: "
+          + "send it without them.");
+    }
   }
 
   /**
@@ -556,17 +577,20 @@ public class EmailFilterRequestService {
    *           does not follow the folder
    */
   private String folderKey(String username, String name, int index) {
-    if (ARCHIVE_NAME.equalsIgnoreCase(name)) {
+    if (HiddenCharacters.readAlike(ARCHIVE_NAME, name)) {
       return MailFolder.ARCHIVE;
     }
     List<EmailFolder> folders = ownFolders(username);
     Map<String, String> labels = folderLabels(folders);
     List<EmailFolder> named = folders.stream().filter(folder -> labels.get(folder.getKey()).equals(name)).toList();
     if (named.isEmpty() && name != null) {
-      named = folders.stream().filter(folder -> name.equalsIgnoreCase(folder.getRemoteName())).toList();
+      named = folders.stream().filter(folder -> HiddenCharacters.readAlike(labels.get(folder.getKey()), name)).toList();
     }
     if (named.isEmpty() && name != null) {
-      named = folders.stream().filter(folder -> name.equalsIgnoreCase(folder.getDisplayName())).toList();
+      named = folders.stream().filter(folder -> HiddenCharacters.readAlike(folder.getRemoteName(), name)).toList();
+    }
+    if (named.isEmpty() && name != null) {
+      named = folders.stream().filter(folder -> HiddenCharacters.readAlike(folder.getDisplayName(), name)).toList();
     }
     if (named.isEmpty()) {
       List<String> known = new ArrayList<>(List.of(ARCHIVE_NAME));
@@ -607,10 +631,10 @@ public class EmailFilterRequestService {
     Map<String, String> labels = new LinkedHashMap<>();
     for (EmailFolder folder : folders) {
       String name = folder.getDisplayName();
-      boolean shared = ARCHIVE_NAME.equalsIgnoreCase(name)
-          || folders.stream().filter(other -> StringUtils.equalsIgnoreCase(other.getDisplayName(), name)).count() > 1;
+      boolean shared = HiddenCharacters.readAlike(ARCHIVE_NAME, name)
+          || folders.stream().filter(other -> HiddenCharacters.readAlike(other.getDisplayName(), name)).count() > 1;
       String label = shared ? folder.getRemoteName() : name;
-      labels.put(folder.getKey(), ARCHIVE_NAME.equalsIgnoreCase(label) ? OWN_ARCHIVE_NAME : label);
+      labels.put(folder.getKey(), HiddenCharacters.readAlike(ARCHIVE_NAME, label) ? label + OWN_FOLDER : label);
     }
     return labels;
   }

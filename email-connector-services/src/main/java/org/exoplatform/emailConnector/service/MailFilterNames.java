@@ -23,6 +23,7 @@ import org.exoplatform.emailConnector.model.FilterAction;
 import org.exoplatform.emailConnector.model.MailFilterActionModel;
 import org.exoplatform.emailConnector.model.MailFilterConditionModel;
 import org.exoplatform.emailConnector.model.ServerRule;
+import org.exoplatform.emailConnector.utils.HiddenCharacters;
 import org.exoplatform.emailConnector.service.filters.FilterConditionEvaluator;
 
 /**
@@ -45,8 +46,16 @@ record MailFilterNames(Map<String, String> folders, Map<Long, String> categories
     rule.actions()
         .stream()
         .filter(action -> action.folderPath() != null)
-        .forEach(action -> all.putIfAbsent(action.folderKey(), action.folderPath()));
+        .forEach(action -> all.computeIfAbsent(action.folderKey(), key -> toldApart(action.folderPath())));
     return new MailFilterNames(all, categories, keys);
+  }
+
+  /**
+   * @param path the full name of a folder that is none of the user's present ones
+   * @return it, told from a present folder that has the same name
+   */
+  private String toldApart(String path) {
+    return folders.values().stream().anyMatch(name -> HiddenCharacters.readAlike(name, path)) ? path + " (missing folder)" : path;
   }
 
   /**
@@ -57,7 +66,7 @@ record MailFilterNames(Map<String, String> folders, Map<Long, String> categories
     return name == null ? null
                         : categories.keySet()
                                     .stream()
-                                    .filter(id -> name.equalsIgnoreCase(categories.get(id)) || name.equals(keys.get(id)))
+                                    .filter(id -> HiddenCharacters.readAlike(categories.get(id), name) || name.equals(keys.get(id)))
                                     .findFirst()
                                     .orElse(null);
   }

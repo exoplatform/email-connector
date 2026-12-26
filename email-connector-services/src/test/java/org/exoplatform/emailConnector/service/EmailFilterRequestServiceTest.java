@@ -518,14 +518,16 @@ public class EmailFilterRequestServiceTest {
                                                                        Map.of("actions", List.of(Map.of("type", List.of("DELETE")))))) {
       assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(converted), converted.toString());
     }
-    for (Object altered : List.of(20.0, (1L << 53), new BigInteger("12345678901234567890"), "in\u202Evoice", "a\u200Bb", "a\u200Db")) {
-      Map<String, Object> condition = Map.of("conditions", List.of(Map.of("field", "SUBJECT", "value", altered)));
-      assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(condition), altered.toString());
+    for (Object rounded : List.of(20.0, (1L << 53), new BigInteger("12345678901234567890"))) {
+      Map<String, Object> condition = Map.of("conditions", List.of(Map.of("field", "SUBJECT", "value", rounded)));
+      assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(condition), rounded.toString());
     }
-    for (Object kept : List.of(2048, (1L << 53) - 1, "\uD83D\uDC69\u200D\uD83D\uDCBB", "\u0645\u06CC\u200C\u062E")) {
+    for (Object kept : List.of(2048, (1L << 53) - 1)) {
       assertEquals(kept.toString(),
                    MailFilterRequest.of(Map.of("conditions", List.of(Map.of("value", kept)))).conditions().get(0).value());
     }
+    assertEquals("One\n\nTwo\n\nThree\nFour",
+                 MailFilterRequest.of(Map.of("assistantInstruction", "One\n\n \n\t\n\nTwo\n\nThree\nFour")).assistantInstruction());
     for (Object unclear : List.of(1, "yes")) {
       Map<String, Object> arguments = Map.of("enabled", unclear);
       assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(arguments));
@@ -538,10 +540,60 @@ public class EmailFilterRequestServiceTest {
   @Test
   void aFolderCalledArchiveIsToldFromTheArchive() {
     when(emailFolderService.getFolders(USERNAME)).thenReturn(List.of(folder(7, "Archive", "Archive", true),
+                                                                     folder(9, "archive", "archive", true),
                                                                      folder(8, "Archive", "Old/Archive", true)));
     assertEquals("Archive", folderShownFor("Archive"));
     assertEquals("Archive (own folder)", folderShownFor("Archive (own folder)"));
+    assertEquals("archive (own folder)", folderShownFor("archive (own folder)"));
     assertEquals("Old/Archive", folderShownFor("Old/Archive"));
+  }
+
+  /**
+   * A new filter's texts all show on its card; the names of what the user has already are
+   * found without their hidden characters, so that nothing keeps a filter from being
+   * stopped or deleted.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void hiddenCharactersAreRefusedInANewTextOnly() throws Exception {
+    List<Map<String, Object>> star = List.of(Map.of("type", "STAR"));
+    assertRefused(creation("Bi\u200Blls", from("acme"), star), "don't show");
+    assertRefused(creation("Bills", from("acme\uFE0F"), star), "don't show");
+    Map<String, Object> asked = creation("Bills", from("acme"), List.of());
+    asked.put("assistant_instruction", "Reply\u3164");
+    assertRefused(asked, "don't show");
+
+    assertRefused(creation("Bills", from("acme"), List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "acme"))), "several folders");
+    when(emailFolderService.getFolders(USERNAME)).thenReturn(List.of(folder(1, "In\u200Bvoices", "INBOX/In\u200Bvoices", true)));
+    assertEquals("In\u200Bvoices", folderShownFor("In\u200Bvoices"));
+    assertEquals("In\u200Bvoices", folderShownFor("Invoices"));
+
+    for (String stored : List.of("Bills\u200F", "Bi\u200Blls", "\u3000Bills", "Bi\u00ADlls")) {
+      own.clear();
+      own.add(filter(11, stored));
+      String revision = EmailFilterRequestService.revision(own.get(0));
+      for (String sent : List.of(stored, "Bills")) {
+        assertEquals(stored,
+                     service.card(MailFilterRequest.SET_ENABLED, USERNAME, change("exo:11", revision, sent, false)).filter().name());
+        own.get(0).setEnabled(true);
+        service.card(MailFilterRequest.DELETE, USERNAME, change("exo:11", revision, sent, null));
+      }
+    }
+  }
+
+  /**
+   * A server's filter whose folder is gone never names a folder that is there.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aMissingFolderIsToldFromTheArchive() throws Exception {
+    ServerRule files = new ServerRule("r1", "Old", true, true, rule("r1", "Old").conditions(),
+                                      List.of(new ServerRule.Action(ServerRule.MOVE_TO_FOLDER, "CUSTOM:99", "Archive", null),
+                                              new ServerRule.Action(ServerRule.STAR, null, null, null)), false);
+    rules.add(files);
+    assertEquals("Archive (missing folder)", service.list(USERNAME).filters().get(0).actions().get(0).folder());
   }
 
   /**

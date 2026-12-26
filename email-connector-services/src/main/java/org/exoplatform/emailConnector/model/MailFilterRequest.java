@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -60,7 +61,10 @@ public record MailFilterRequest(String filterId,
                                 boolean mailServerAgreement) {
 
   /** The largest whole number a page reads without rounding it. */
-  private static final long MAX_NUMBER = (1L << 53) - 1;
+  private static final long    MAX_NUMBER  = (1L << 53) - 1;
+
+  /** More than one blank line in a row. */
+  private static final Pattern BLANK_LINES = Pattern.compile("\\R(?:\\h*+\\R){2,}+");
 
   /** The tool that creates a filter. */
   public static final String CREATE      = "create_mail_filter";
@@ -94,6 +98,10 @@ public record MailFilterRequest(String filterId,
     conditions = conditions == null ? List.of() : conditions;
     actions = actions == null ? List.of() : actions;
     assistantInstruction = StringUtils.stripToNull(assistantInstruction);
+    if (assistantInstruction != null) {
+      // Blank lines could push its end out of the card's sight.
+      assistantInstruction = BLANK_LINES.matcher(assistantInstruction).replaceAll("\n\n");
+    }
     assistantOutputs = assistantOutputs == null ? List.of() : assistantOutputs.stream().map(StringUtils::stripToNull).toList();
   }
 
@@ -184,18 +192,14 @@ public record MailFilterRequest(String filterId,
   /**
    * @param value a value
    * @return its text, stripped, or null when absent or blank
-   * @throws MailFilterRefusedException when it is a list or an object, a number the page
-   *           that shows the card would round, or a text with characters that don't show
+   * @throws MailFilterRefusedException when it is a list or an object, or a number the
+   *           page that shows the card would round
    */
   private static String text(Object value) {
     if (value instanceof Number number && !(isWhole(number) && Math.abs(number.longValue()) <= MAX_NUMBER)) {
       throw new MailFilterRefusedException("The number " + number + " is given where a text is expected: send it in quotes.");
     } else if (value instanceof String || value instanceof Number || value instanceof Boolean) {
       String text = value.toString().strip();
-      if (hasHidden(text)) {
-        throw new MailFilterRefusedException("A text holds characters that don't show, so the user couldn't check it: "
-            + "send it without them.");
-      }
       return text.isEmpty() ? null : text;
     } else if (value != null) {
       throw new MailFilterRefusedException("A list or an object is given where a text is expected.");
@@ -209,25 +213,6 @@ public record MailFilterRequest(String filterId,
    */
   private static boolean isWhole(Number number) {
     return number instanceof Integer || number instanceof Long;
-  }
-
-  /**
-   * @param text a text
-   * @return whether it holds a character that doesn't show, such as a change of the reading
-   *         direction; a joiner after a character that is not ASCII, as in an emoji or in
-   *         Persian, is part of the writing
-   */
-  private static boolean hasHidden(String text) {
-    int previous = 0;
-    for (int character : text.codePoints().toArray()) {
-      boolean joiner = character == 0x200C || character == 0x200D;
-      if (Character.getType(character) == Character.FORMAT
-          && !(joiner && previous > 0x7F && Character.getType(previous) != Character.FORMAT)) {
-        return true;
-      }
-      previous = character;
-    }
-    return false;
   }
 
   /**
