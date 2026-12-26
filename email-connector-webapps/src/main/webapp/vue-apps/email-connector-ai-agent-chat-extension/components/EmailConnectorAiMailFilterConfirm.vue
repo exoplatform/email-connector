@@ -178,16 +178,15 @@ export default {
       return getMailFilterCard(this.toolName, this.toolExecution?.toolInput || {}).catch(() => null);
     },
     /**
-     * Shows the card, or tells the page that holds it that there is nothing to confirm.
+     * Shows the card, and tells the page that holds it whether there is nothing to confirm:
+     * a card mounted again may be read this time.
      *
      * @param {object|null} card the card's data, null when it can't be read
      * @returns {void}
      */
     show(card) {
       this.card = card;
-      if (!card) {
-        this.$emit('unreadable', this.toolExecution?.id);
-      }
+      this.$emit('unreadable', card ? null : this.toolExecution?.id);
     },
     /**
      * Whether approving still does what the card shows: reads it again, and shows the
