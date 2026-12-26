@@ -96,6 +96,9 @@ public class EmailFilterRequestService {
 
   private static final String            ARCHIVE_NAME     = "Archive";
 
+  /** A folder of the user's own called Archive, which is not the mailbox's archive. */
+  private static final String            OWN_ARCHIVE_NAME = "Archive (own folder)";
+
   /** What the assistant's answer does when the request doesn't say. */
   private static final List<String>      DEFAULT_OUTPUTS  = List.of("NOTE");
 
@@ -157,7 +160,10 @@ public class EmailFilterRequestService {
       own.forEach(filter -> filters.add(toModel(filter, names)));
       List<String> folders = new ArrayList<>();
       folders.add(ARCHIVE_NAME);
-      ownFolders(username).stream().filter(EmailFolder::isSyncEnabled).map(EmailFolder::getDisplayName).forEach(folders::add);
+      ownFolders(username).stream()
+                          .filter(EmailFolder::isSyncEnabled)
+                          .map(folder -> names.folders().get(folder.getKey()))
+                          .forEach(folders::add);
       return new MailFilterListModel(filters, folders, List.copyOf(names.categories().values()), note);
     } catch (Exception e) {
       throw refusal(e);
@@ -550,26 +556,27 @@ public class EmailFilterRequestService {
    *           does not follow the folder
    */
   private String folderKey(String username, String name, int index) {
+    if (ARCHIVE_NAME.equalsIgnoreCase(name)) {
+      return MailFolder.ARCHIVE;
+    }
     List<EmailFolder> folders = ownFolders(username);
-    List<EmailFolder> named = name == null ? List.of()
-                                           : folders.stream()
-                                                    .filter(folder -> name.equalsIgnoreCase(folder.getRemoteName()))
-                                                    .toList();
+    Map<String, String> labels = folderLabels(folders);
+    List<EmailFolder> named = folders.stream().filter(folder -> labels.get(folder.getKey()).equals(name)).toList();
+    if (named.isEmpty() && name != null) {
+      named = folders.stream().filter(folder -> name.equalsIgnoreCase(folder.getRemoteName())).toList();
+    }
     if (named.isEmpty() && name != null) {
       named = folders.stream().filter(folder -> name.equalsIgnoreCase(folder.getDisplayName())).toList();
     }
     if (named.isEmpty()) {
-      if (ARCHIVE_NAME.equalsIgnoreCase(name)) {
-        return MailFolder.ARCHIVE;
-      }
       List<String> known = new ArrayList<>(List.of(ARCHIVE_NAME));
-      folders.stream().filter(EmailFolder::isSyncEnabled).map(EmailFolder::getDisplayName).forEach(known::add);
+      folders.stream().filter(EmailFolder::isSyncEnabled).map(folder -> labels.get(folder.getKey())).forEach(known::add);
       throw new MailFilterRefusedException("actions[" + index + "].folder names no folder of the user. Folders: "
           + String.join(", ", known) + ". You can't create a folder: the user does it in the Email app.");
     }
     if (named.size() > 1) {
       throw new MailFilterRefusedException("actions[" + index + "].folder names several folders: ask the user which one, and "
-          + "send its full name. Full names: " + String.join(", ", named.stream().map(EmailFolder::getRemoteName).toList())
+          + "send its full name. Full names: " + String.join(", ", named.stream().map(folder -> labels.get(folder.getKey())).toList())
           + ".");
     }
     if (!named.get(0).isSyncEnabled()) {
@@ -586,6 +593,26 @@ public class EmailFilterRequestService {
     List<EmailFolder> folders = emailFolderService.getFolders(username);
     return folders == null ? List.of()
                            : folders.stream().filter(folder -> !folder.isMissing() && folder.getDelegationId() == null).toList();
+  }
+
+  /**
+   * What each folder is called on a card and to the assistant: its short name, or its full
+   * name on the mail server when another folder has the same short name, so that no two
+   * folders read alike.
+   *
+   * @param folders the user's own folders
+   * @return the folders' names by key
+   */
+  private static Map<String, String> folderLabels(List<EmailFolder> folders) {
+    Map<String, String> labels = new LinkedHashMap<>();
+    for (EmailFolder folder : folders) {
+      String name = folder.getDisplayName();
+      boolean shared = ARCHIVE_NAME.equalsIgnoreCase(name)
+          || folders.stream().filter(other -> StringUtils.equalsIgnoreCase(other.getDisplayName(), name)).count() > 1;
+      String label = shared ? folder.getRemoteName() : name;
+      labels.put(folder.getKey(), ARCHIVE_NAME.equalsIgnoreCase(label) ? OWN_ARCHIVE_NAME : label);
+    }
+    return labels;
   }
 
   /**
@@ -710,7 +737,8 @@ public class EmailFilterRequestService {
                                                          action.instruction(),
                                                          action.outputs(),
                                                          action.destination(),
-                                                         action.suggestActions())));
+                                                         action.suggestActions(),
+                                                         action.agentNameId())));
     }
     try {
       byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -730,7 +758,7 @@ public class EmailFilterRequestService {
   private MailFilterNames names(String username) {
     Map<String, String> folders = new LinkedHashMap<>();
     folders.put(MailFolder.ARCHIVE, ARCHIVE_NAME);
-    ownFolders(username).forEach(folder -> folders.put(folder.getKey(), folder.getDisplayName()));
+    folders.putAll(folderLabels(ownFolders(username)));
     Map<Long, String> categories = new LinkedHashMap<>();
     Map<Long, String> keys = new LinkedHashMap<>();
     List<EmailCategory> available = emailBoxService.getAvailableEmailCategories(username, emailFilterService.seedLocale(username));

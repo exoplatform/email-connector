@@ -31,13 +31,13 @@
     </div>
     <template v-else>
       <div>{{ $t(`AiAgentChat.mailFilter.question.${action}`) }}</div>
-      <div class="font-weight-bold">{{ filter.name }}</div>
+      <div class="font-weight-bold" style="white-space: pre-wrap;">{{ filter.name }}</div>
       <div class="mt-2">{{ $t(filter.match_all ? 'AiAgentChat.mailFilter.when.all' : 'AiAgentChat.mailFilter.when.any') }}</div>
       <ul class="ps-4">
         <li
           v-for="(condition, index) in filter.conditions"
           :key="`condition-${index}`">
-          {{ conditionLabel(condition) }}
+          <span style="white-space: pre-wrap;">{{ conditionLabel(condition) }}</span>
         </li>
       </ul>
       <div class="mt-2">{{ $t('AiAgentChat.mailFilter.then') }}</div>
@@ -56,7 +56,7 @@
         <li
           v-for="(filterAction, index) in filter.actions"
           :key="`action-${index}`">
-          {{ actionLabel(filterAction) }}
+          <span style="white-space: pre-wrap;">{{ actionLabel(filterAction) }}</span>
         </li>
         <li v-if="filter.stop_processing">{{ $t('AiAgentChat.mailFilter.stop') }}</li>
       </ul>

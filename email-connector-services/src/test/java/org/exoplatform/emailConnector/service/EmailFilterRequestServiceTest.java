@@ -33,6 +33,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -204,7 +205,7 @@ public class EmailFilterRequestServiceTest {
     assertRefused(creation("A", List.of(Map.of("field", "CATEGORY", "operator", "EQUALS", "value", "Nope")), star),
                   "Categories: Important");
     assertRefused(creation("A", acme, List.of(Map.of("type", "AGENT"))), "actions[0].type");
-    assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Nope"))), "Folders: Archive, Invoices, Acme");
+    assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Nope"))), "Folders: Archive, Invoices, Clients/Acme, Old/Acme.");
     assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Acme"))), "Clients/Acme, Old/Acme");
     assertRefused(creation("A", acme, List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "Quiet"))), "turns its sync on");
     assertRefused(creation("A", acme, List.of(Map.of("type", "ADD_CATEGORY", "category", "Nope"))), "actions[0].category");
@@ -225,7 +226,7 @@ public class EmailFilterRequestServiceTest {
    */
   @Test
   void aFolderIsFoundByItsFullNameAndTheArchiveByItsOwn() {
-    assertEquals("Acme", folderShownFor("Old/Acme"));
+    assertEquals("Old/Acme", folderShownFor("Old/Acme"), "the card says which of the two");
     assertEquals("Archive", folderShownFor("archive"));
     ArgumentCaptor<EmailFilter> planned = ArgumentCaptor.forClass(EmailFilter.class);
     try {
@@ -392,7 +393,7 @@ public class EmailFilterRequestServiceTest {
     rules.add(rule("r1", "Travel"));
     MailFilterListModel list = service.list(USERNAME);
     assertEquals(List.of("server:r1", "exo:11"), list.filters().stream().map(MailFilterModel::filterId).toList());
-    assertEquals(List.of("Archive", "Invoices", "Acme", "Acme"), list.folders());
+    assertEquals(List.of("Archive", "Invoices", "Clients/Acme", "Old/Acme"), list.folders());
     assertEquals(List.of("Important"), list.categories());
     assertNull(list.note());
 
@@ -517,10 +518,43 @@ public class EmailFilterRequestServiceTest {
                                                                        Map.of("actions", List.of(Map.of("type", List.of("DELETE")))))) {
       assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(converted), converted.toString());
     }
+    for (Object altered : List.of(20.0, (1L << 53), new BigInteger("12345678901234567890"), "in\u202Evoice", "a\u200Bb", "a\u200Db")) {
+      Map<String, Object> condition = Map.of("conditions", List.of(Map.of("field", "SUBJECT", "value", altered)));
+      assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(condition), altered.toString());
+    }
+    for (Object kept : List.of(2048, (1L << 53) - 1, "\uD83D\uDC69\u200D\uD83D\uDCBB", "\u0645\u06CC\u200C\u062E")) {
+      assertEquals(kept.toString(),
+                   MailFilterRequest.of(Map.of("conditions", List.of(Map.of("value", kept)))).conditions().get(0).value());
+    }
     for (Object unclear : List.of(1, "yes")) {
       Map<String, Object> arguments = Map.of("enabled", unclear);
       assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(arguments));
     }
+  }
+
+  /**
+   * The mailbox's archive and the user's own folder of that name never read alike.
+   */
+  @Test
+  void aFolderCalledArchiveIsToldFromTheArchive() {
+    when(emailFolderService.getFolders(USERNAME)).thenReturn(List.of(folder(7, "Archive", "Archive", true),
+                                                                     folder(8, "Archive", "Old/Archive", true)));
+    assertEquals("Archive", folderShownFor("Archive"));
+    assertEquals("Archive (own folder)", folderShownFor("Archive (own folder)"));
+    assertEquals("Old/Archive", folderShownFor("Old/Archive"));
+  }
+
+  /**
+   * Another assistant is another filter: a change approved on the former one is refused.
+   */
+  @Test
+  void theRevisionFollowsTheAssistant() {
+    EmailFilter filter = filter(11, "Bills");
+    FilterAction asked = new FilterAction(FilterAction.AGENT, null, null, "ONE", "Sum up", List.of("NOTE"), null, null, false);
+    filter.setActions(List.of(asked));
+    String before = EmailFilterRequestService.revision(filter);
+    filter.setActions(List.of(new FilterAction(FilterAction.AGENT, null, null, "TWO", "Sum up", List.of("NOTE"), null, null, false)));
+    assertNotEquals(before, EmailFilterRequestService.revision(filter));
   }
 
   /**

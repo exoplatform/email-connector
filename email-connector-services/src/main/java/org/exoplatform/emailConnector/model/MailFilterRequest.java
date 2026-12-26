@@ -59,6 +59,9 @@ public record MailFilterRequest(String filterId,
                                 Boolean enabled,
                                 boolean mailServerAgreement) {
 
+  /** The largest whole number a page reads without rounding it. */
+  private static final long MAX_NUMBER = (1L << 53) - 1;
+
   /** The tool that creates a filter. */
   public static final String CREATE      = "create_mail_filter";
 
@@ -96,8 +99,9 @@ public record MailFilterRequest(String filterId,
 
   /**
    * Reads a tool call's arguments as the tool's method receives them: each name folded as
-   * the MCP server folds it. Two names of one argument are refused, since the card and the
-   * call could each read the other one, and so is a value of another type than expected,
+   * the MCP server folds it. The card, which gets the names as sent, is refused when two of
+   * them name one argument, since the call keeps the first one only; the call, which gets
+   * them folded, never sees the second. Refused on both sides is a value of another type than expected,
    * which the call may convert to one the card would not show.
    *
    * @param arguments the arguments, or null
@@ -180,16 +184,50 @@ public record MailFilterRequest(String filterId,
   /**
    * @param value a value
    * @return its text, stripped, or null when absent or blank
-   * @throws MailFilterRefusedException when it is a list or an object
+   * @throws MailFilterRefusedException when it is a list or an object, a number the page
+   *           that shows the card would round, or a text with characters that don't show
    */
   private static String text(Object value) {
-    if (value instanceof String || value instanceof Number || value instanceof Boolean) {
+    if (value instanceof Number number && !(isWhole(number) && Math.abs(number.longValue()) <= MAX_NUMBER)) {
+      throw new MailFilterRefusedException("The number " + number + " is given where a text is expected: send it in quotes.");
+    } else if (value instanceof String || value instanceof Number || value instanceof Boolean) {
       String text = value.toString().strip();
+      if (hasHidden(text)) {
+        throw new MailFilterRefusedException("A text holds characters that don't show, so the user couldn't check it: "
+            + "send it without them.");
+      }
       return text.isEmpty() ? null : text;
     } else if (value != null) {
       throw new MailFilterRefusedException("A list or an object is given where a text is expected.");
     }
     return null;
+  }
+
+  /**
+   * @param number a number
+   * @return whether it was read as a whole number that fits a long
+   */
+  private static boolean isWhole(Number number) {
+    return number instanceof Integer || number instanceof Long;
+  }
+
+  /**
+   * @param text a text
+   * @return whether it holds a character that doesn't show, such as a change of the reading
+   *         direction; a joiner after a character that is not ASCII, as in an emoji or in
+   *         Persian, is part of the writing
+   */
+  private static boolean hasHidden(String text) {
+    int previous = 0;
+    for (int character : text.codePoints().toArray()) {
+      boolean joiner = character == 0x200C || character == 0x200D;
+      if (Character.getType(character) == Character.FORMAT
+          && !(joiner && previous > 0x7F && Character.getType(previous) != Character.FORMAT)) {
+        return true;
+      }
+      previous = character;
+    }
+    return false;
   }
 
   /**
