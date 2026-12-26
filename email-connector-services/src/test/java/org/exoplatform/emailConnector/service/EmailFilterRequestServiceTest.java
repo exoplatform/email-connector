@@ -47,6 +47,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
 import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
@@ -55,6 +56,7 @@ import org.exoplatform.emailConnector.model.EmailFilter;
 import org.exoplatform.emailConnector.model.EmailFolder;
 import org.exoplatform.emailConnector.model.FilterAction;
 import org.exoplatform.emailConnector.model.FilterPreview;
+import org.exoplatform.emailConnector.model.MailFilterActionModel;
 import org.exoplatform.emailConnector.model.MailFilterCard;
 import org.exoplatform.emailConnector.model.MailFilterListModel;
 import org.exoplatform.emailConnector.model.MailFilterModel;
@@ -118,8 +120,7 @@ public class EmailFilterRequestServiceTest {
     });
     lenient().when(emailFilterService.saveRouted(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean()))
              .thenAnswer(invocation -> invocation.getArgument(2));
-    lenient().when(emailFilterService.updateFilter(any(), any(), anyLong(), any(), anyBoolean(), anyBoolean()))
-             .thenAnswer(invocation -> invocation.getArgument(3));
+    lenient().when(emailFilterService.turnOffFilter(any(), anyLong())).thenReturn(filter(11, "Bills"));
     ServerRulesSettings settings = new ServerRulesSettings();
     settings.setRules(rules);
     lenient().when(emailServerRuleService.getServerRules(USERNAME, null)).thenReturn(settings);
@@ -323,10 +324,8 @@ public class EmailFilterRequestServiceTest {
                   change("exo:11", EmailFilterRequestService.revision(filter), "Bills", false));
     service.apply(MailFilterRequest.SET_ENABLED, USERNAME, change("server:r1", serverRevision, "Travel", false));
 
-    verify(emailFilterService).updateFilter(eq(USERNAME), isNull(), eq(11L), any(), eq(false), eq(false));
-    ArgumentCaptor<ServerRule> saved = ArgumentCaptor.forClass(ServerRule.class);
-    verify(emailServerRuleService).saveRule(eq(USERNAME), isNull(), eq("r1"), saved.capture(), eq(false), eq(false));
-    assertFalse(saved.getValue().enabled());
+    verify(emailFilterService).turnOffFilter(USERNAME, 11L);
+    verify(emailServerRuleService).turnOffRule(USERNAME, "r1");
     verify(emailFilterService, never()).plan(any(), any(), anyBoolean());
     verify(emailFilterService, never()).saveRouted(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean());
   }
@@ -396,11 +395,58 @@ public class EmailFilterRequestServiceTest {
     assertEquals(List.of("Important"), list.categories());
     assertNull(list.note());
 
+    rules.add(new ServerRule("r2",
+                             "Bills (server half)",
+                             true,
+                             true,
+                             List.of(new ServerRule.Condition("FROM", "CONTAINS", null, "acme")),
+                             List.of(new ServerRule.Action(ServerRule.TAG, null, null, "exo", null)),
+                             false));
+    assertEquals(2, service.list(USERNAME).filters().size());
+
     when(emailServerRuleService.getServerRules(USERNAME, null)).thenThrow(new ServerRuleUnavailableException("emailConnector.absence.serverUnreachable"));
     list = service.list(USERNAME);
     assertEquals(List.of("exo:11"), list.filters().stream().map(MailFilterModel::filterId).toList());
     assertTrue(list.note().contains("missing from this list"));
     assertRefused(MailFilterRequest.DELETE, change("server:r1", "0", "Travel", null), "can't be used right now");
+  }
+
+  /**
+   * Where eXo manages no filter on the mail server, the user's eXo filters are listed as
+   * the whole list, and stay changeable.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aSiteThatManagesNoServerFilterListsTheOthers() throws Exception {
+    EmailFilter filter = filter(11, "Bills");
+    own.add(filter);
+    when(emailServerRuleService.getServerRules(USERNAME, null)).thenThrow(new ObjectNotFoundException(EmailServerRuleService.DISABLED));
+    MailFilterListModel list = service.list(USERNAME);
+    assertEquals(1, list.filters().size());
+    assertNull(list.note());
+    service.apply(MailFilterRequest.DELETE, USERNAME, change("exo:11", EmailFilterRequestService.revision(filter), "Bills", null));
+    verify(emailFilterService).deleteFilter(USERNAME, null, 11L, false);
+  }
+
+  /**
+   * The limits of the filter page hold before the card: the number of eXo filters, which
+   * a filter of the mail server doesn't count in, and the instruction's length.
+   */
+  @Test
+  void theFilterPagesLimitsHoldBeforeTheCard() {
+    for (int i = 0; i < EmailFilterService.MAX_FILTERS; i++) {
+      own.add(filter(100 + i, "Filter " + i));
+    }
+    List<Map<String, Object>> star = List.of(Map.of("type", "STAR"));
+    MailFilterRequest request = MailFilterRequest.of(creation("One more", from("acme"), star));
+    assertThrows(MailFilterRefusedException.class, () -> service.check(MailFilterRequest.CREATE, USERNAME, request));
+    kind = EmailFilter.KIND_SERVER;
+    service.check(MailFilterRequest.CREATE, USERNAME, request);
+
+    Map<String, Object> arguments = creation("Long", from("acme"), List.of());
+    arguments.put("assistant_instruction", "x".repeat(EmailFilterService.MAX_INSTRUCTION_LENGTH + 1));
+    assertRefused(arguments, "assistant_instruction is too long");
   }
 
   /**
@@ -412,7 +458,11 @@ public class EmailFilterRequestServiceTest {
   @Test
   void theCardCountsMatchesWithoutShowingAnyMail() throws Exception {
     Map<String, Object> arguments = creation("Bills", from("acme"), List.of(Map.of("type", "STAR")));
-    when(emailFilterService.preview(eq(USERNAME), isNull(), any())).thenReturn(new FilterPreview(3, 100, List.of(), List.of(), false))
+    when(emailFilterService.preview(eq(USERNAME), isNull(), any())).thenReturn(new FilterPreview(3,
+                                                                                                 100,
+                                                                                                 List.of(new FilterPreview.Row(1L, "Salary", "hr@acme.com", 1L)),
+                                                                                                 List.of(),
+                                                                                                 false))
                                                                   .thenThrow(new IllegalStateException("down"));
     MailFilterCard card = service.card(MailFilterRequest.CREATE, USERNAME, MailFilterRequest.of(arguments));
     assertEquals(3, card.preview().total());
@@ -438,17 +488,44 @@ public class EmailFilterRequestServiceTest {
   }
 
   /**
-   * The names the assistant sends and those the tool's method receives read the same.
+   * The card, which gets the names as sent, and the call, which gets them folded, read the
+   * same change; an argument given under two names, or a flag that is neither true nor
+   * false, is refused, since each side could read another value.
    */
   @Test
-  void readsBothSpellingsOfAnArgument() {
-    MailFilterRequest sent = MailFilterRequest.of(Map.of("filter_id", "exo:1", "match_all", false, "mail_server_agreement", "true"));
-    MailFilterRequest received = MailFilterRequest.of(Map.of("filterId", "exo:1", "matchAll", false, "mailServerAgreement", true));
+  void theCardAndTheCallReadTheSameChange() {
+    MailFilterRequest sent = MailFilterRequest.of(Map.of("filter_id", " exo:1", "match_all", false, "mail_server_agreement", "true"));
+    MailFilterRequest received = MailFilterRequest.of(Map.of("filterId", " exo:1", "matchAll", false, "mailServerAgreement", true));
     assertEquals(sent, received);
+    assertEquals("exo:1", sent.filterId());
     assertFalse(sent.matchAll());
     assertTrue(sent.mailServerAgreement());
     assertNull(sent.enabled());
     assertEquals(1, MailFilterRequest.of(Map.of("conditions", List.of("junk"))).conditions().size());
+    assertEquals("Invoices", new MailFilterActionModel("MOVE_TO_FOLDER", " Invoices", null, null).folder());
+    for (Map<String, Object> twice : List.<Map<String, Object>> of(Map.of("enabled_", true, "enabled", false),
+                                                                   Map.of("actions_", List.of(), "actions", List.of()),
+                                                                   Map.of("assistantInstruction", "X", "assistant_instruction", "Y"))) {
+      MailFilterRefusedException e = assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(twice));
+      assertTrue(e.getMessage().contains("given twice"), e.getMessage());
+    }
+    for (Object unclear : List.of(1, "yes")) {
+      Map<String, Object> arguments = Map.of("enabled", unclear);
+      assertThrows(MailFilterRefusedException.class, () -> MailFilterRequest.of(arguments));
+    }
+  }
+
+  /**
+   * A failure tells the assistant nothing of its cause.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aFailureTellsNothingOfItsCause() throws Exception {
+    when(emailFilterService.readFilters(USERNAME)).thenThrow(new IllegalStateException("jdbc:secret"));
+    assertEquals(EmailFilterRequestService.FAILED,
+                 assertThrows(MailFilterRefusedException.class, () -> service.list(USERNAME)).getMessage());
+    assertRefused(creation("Bills", from("acme"), List.of(Map.of("type", "STAR"))), EmailFilterRequestService.FAILED);
   }
 
   /**

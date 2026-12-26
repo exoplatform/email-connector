@@ -653,6 +653,30 @@ public class EmailFilterRoutingTest {
   }
 
   /**
+   * A stored rule is turned off with its folder and its category gone (EXO-98315), its
+   * server half removed first.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void turningOffNeedsNeitherTheFolderNorTheCategory() throws Exception {
+    EmailFilter lost = stored(rule(EmailFilter.KIND_HOP,
+                                   List.of(FROM_ACME),
+                                   new FilterAction(FilterAction.MOVE_TO_FOLDER, "CUSTOM:404", null, null, null, null, null),
+                                   new FilterAction(FilterAction.ADD_CATEGORY, null, 404L, null, null, null, null)));
+    lost.setEnabled(true);
+    lost.setTagKeyword("exo-1");
+    lost.setServerRuleRef("7");
+
+    EmailFilter off = service.turnOffFilter(USERNAME, lost.getId());
+
+    assertFalse(off.isEnabled());
+    assertEquals(lost.getActions(), off.getActions());
+    verify(emailServerRuleService).reconcileHops(eq(USERNAME), any(), eq(false), eq(false), eq(false));
+    assertThrows(ObjectNotFoundException.class, () -> service.turnOffFilter(USERNAME, 404L));
+  }
+
+  /**
    * A plan tells the kind a save would give and saves nothing; it checks the forward of a
    * filter switched off too, unlike a save (EXO-98315).
    *

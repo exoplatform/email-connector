@@ -17,8 +17,15 @@
 package org.exoplatform.emailConnector.model;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.apache.commons.lang3.StringUtils;
+
+import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
+
+import io.meeds.mcp.server.util.McpToolUtils;
 
 /**
  * A change of the user's mail filters as an assistant asked for it (EXO-98315): read the
@@ -62,15 +69,53 @@ public record MailFilterRequest(String filterId,
   public static final String DELETE      = "delete_mail_filter";
 
   /**
-   * Reads a tool call's arguments, under the names the assistant sends or the ones the
-   * tool's method receives. A value of another type than expected reads as absent, but an
-   * entry of a list, which reads as an empty one so that it is refused.
+   * Strips the texts, a blank one being absent, and reads an absent list as empty.
+   *
+   * @param filterId as declared
+   * @param revision as declared
+   * @param name as declared
+   * @param matchAll as declared
+   * @param conditions as declared
+   * @param actions as declared
+   * @param assistantInstruction as declared
+   * @param assistantOutputs as declared
+   * @param assistantSuggestsActions as declared
+   * @param stopProcessing as declared
+   * @param enabled as declared
+   * @param mailServerAgreement as declared
+   */
+  public MailFilterRequest {
+    filterId = StringUtils.stripToNull(filterId);
+    revision = StringUtils.stripToNull(revision);
+    name = StringUtils.stripToNull(name);
+    conditions = conditions == null ? List.of() : conditions;
+    actions = actions == null ? List.of() : actions;
+    assistantInstruction = StringUtils.stripToNull(assistantInstruction);
+    assistantOutputs = assistantOutputs == null ? List.of() : assistantOutputs.stream().map(StringUtils::stripToNull).toList();
+  }
+
+  /**
+   * Reads a tool call's arguments as the tool's method receives them: each name folded as
+   * the MCP server folds it. Two names of one argument are refused, since the card and the
+   * call could each read the other one. A value of another type than expected reads as
+   * absent, but an entry of a list, which reads as an empty one so that it is refused.
    *
    * @param arguments the arguments, or null
    * @return the request
+   * @throws MailFilterRefusedException when an argument is given twice, or a flag is
+   *           neither true nor false
    */
   public static MailFilterRequest of(Map<String, Object> arguments) {
-    Map<String, Object> values = arguments == null ? Map.of() : arguments;
+    Map<String, Object> values = new HashMap<>();
+    if (arguments != null) {
+      arguments.forEach((sent, value) -> {
+        String name = McpToolUtils.toCamelCase(sent);
+        if (values.containsKey(name)) {
+          throw new MailFilterRefusedException("The argument " + sent + " is given twice: send each argument once.");
+        }
+        values.put(name, value);
+      });
+    }
     List<MailFilterConditionModel> conditions = new ArrayList<>();
     for (Map<?, ?> entry : entries(values.get("conditions"))) {
       conditions.add(new MailFilterConditionModel(text(entry.get("field")),
@@ -86,32 +131,21 @@ public record MailFilterRequest(String filterId,
                                             text(entry.get("address"))));
     }
     List<String> outputs = new ArrayList<>();
-    if (value(values, "assistant_outputs", "assistantOutputs") instanceof List<?> list) {
+    if (values.get("assistantOutputs") instanceof List<?> list) {
       list.forEach(output -> outputs.add(text(output)));
     }
-    return new MailFilterRequest(text(value(values, "filter_id", "filterId")),
+    return new MailFilterRequest(text(values.get("filterId")),
                                  text(values.get("revision")),
                                  text(values.get("name")),
-                                 flag(value(values, "match_all", "matchAll"), true),
+                                 !Boolean.FALSE.equals(flag(values, "matchAll")),
                                  conditions,
                                  actions,
-                                 text(value(values, "assistant_instruction", "assistantInstruction")),
+                                 text(values.get("assistantInstruction")),
                                  outputs,
-                                 flag(value(values, "assistant_suggests_actions", "assistantSuggestsActions"), false),
-                                 flag(value(values, "stop_processing", "stopProcessing"), false),
-                                 text(values.get("enabled")) == null ? null : Boolean.valueOf(flag(values.get("enabled"), false)),
-                                 flag(value(values, "mail_server_agreement", "mailServerAgreement"), false));
-  }
-
-  /**
-   * @param values the arguments
-   * @param sent the name the assistant sends
-   * @param received the name the tool's method receives
-   * @return the value under either name, or null
-   */
-  private static Object value(Map<String, Object> values, String sent, String received) {
-    Object value = values.get(sent);
-    return value == null ? values.get(received) : value;
+                                 Boolean.TRUE.equals(flag(values, "assistantSuggestsActions")),
+                                 Boolean.TRUE.equals(flag(values, "stopProcessing")),
+                                 flag(values, "enabled"),
+                                 Boolean.TRUE.equals(flag(values, "mailServerAgreement")));
   }
 
   /**
@@ -139,13 +173,30 @@ public record MailFilterRequest(String filterId,
   }
 
   /**
-   * @param value a boolean, or its text
-   * @param defaultValue what an absent value reads as
-   * @return the flag
+   * @param values the arguments
+   * @param name a flag's name
+   * @return the flag, or null when absent
+   * @throws MailFilterRefusedException when it is neither true nor false: the card and the
+   *           call could read it differently
    */
-  private static boolean flag(Object value, boolean defaultValue) {
-    String text = text(value);
-    return text == null ? defaultValue : Boolean.parseBoolean(text);
+  private static Boolean flag(Map<String, Object> values, String name) {
+    Object value = values.get(name);
+    if (value == null || value instanceof Boolean) {
+      return (Boolean) value;
+    }
+    Boolean flag = value instanceof String text ? parsed(text.strip()) : null;
+    if (flag == null && !(value instanceof String text && text.isBlank())) {
+      throw new MailFilterRefusedException(McpToolUtils.toSnakeCase(name) + " is neither true nor false.");
+    }
+    return flag;
+  }
+
+  /**
+   * @param text a flag's text
+   * @return the flag, or null when it is neither true nor false
+   */
+  private static Boolean parsed(String text) {
+    return "true".equalsIgnoreCase(text) ? Boolean.TRUE : "false".equalsIgnoreCase(text) ? Boolean.FALSE : null;
   }
 
 }

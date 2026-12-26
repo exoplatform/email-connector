@@ -898,6 +898,33 @@ public class EmailFilterService {
   }
 
   /**
+   * Turns off one of the user's rules eXo keeps, as it is stored: neither its folder, its
+   * category nor its forward is checked, so that nothing keeps a user from stopping a rule.
+   *
+   * @param username the user
+   * @param id the rule
+   * @return the rule, off
+   * @throws ObjectNotFoundException when the user has no such rule
+   * @throws IllegalAccessException when the user may not use their connection
+   * @throws ServerRuleUnavailableException when the server half of a live rule cannot be
+   *           removed
+   * @throws ServerRuleConflictException when another program changed the server's rules
+   */
+  public EmailFilter turnOffFilter(String username, long id) throws ObjectNotFoundException,
+                                                             IllegalAccessException,
+                                                             ServerRuleUnavailableException,
+                                                             ServerRuleConflictException {
+    checkOwnMailbox(username, null);
+    EmailFilter existing = ownFilter(username, id);
+    if (isLiveHop(existing)) {
+      removeHop(username, existing, false);
+    }
+    EmailFilter off = copyOf(existing);
+    off.setEnabled(false);
+    return saveFilterRow(username, off, now());
+  }
+
+  /**
    * Deletes one of the caller's eXo rules; its log stays. A rule with a server half
    * removes it from the server first.
    *

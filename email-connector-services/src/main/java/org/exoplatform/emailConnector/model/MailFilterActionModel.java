@@ -16,6 +16,8 @@
  */
 package org.exoplatform.emailConnector.model;
 
+import org.apache.commons.lang3.StringUtils;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 
@@ -31,4 +33,20 @@ import com.fasterxml.jackson.annotation.JsonInclude.Include;
  */
 @JsonInclude(value = Include.NON_EMPTY)
 public record MailFilterActionModel(String type, String folder, String category, String address) {
+
+  /**
+   * Strips every text, a blank one being absent, so that a card and the change it approves
+   * read the same values.
+   *
+   * @param type as declared
+   * @param folder as declared
+   * @param category as declared
+   * @param address as declared
+   */
+  public MailFilterActionModel {
+    type = StringUtils.stripToNull(type);
+    folder = StringUtils.stripToNull(folder);
+    category = StringUtils.stripToNull(category);
+    address = StringUtils.stripToNull(address);
+  }
 }

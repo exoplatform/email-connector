@@ -780,6 +780,21 @@ public class SieveRuleEngineTest {
   }
 
   /**
+   * A rule is switched off even on a server that lost the extension it needs (EXO-98315):
+   * a rule that isn't run needs nothing. Switching it on again is refused.
+   *
+   * @throws Exception on failure
+   */
+  @Test
+  public void testARuleIsSwitchedOffWithoutItsExtensions() throws Exception {
+    ServerRule on = engine.saveRule(session, ExoSieveScriptTest.acmeInvoices().withRef(null), null).rules().get(0);
+    server.sieveExtensions("imap4flags include");
+    ServerRule off = new ServerRule(on.ref(), on.name(), false, on.matchAll(), on.conditions(), on.actions(), on.stop());
+    assertFalse(engine.saveRule(session, off, null).rules().get(0).enabled());
+    assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, on, null));
+  }
+
+  /**
    * Reconciliation keeps exactly the hops it is given: a missing or changed one is
    * written, one no longer given is removed, a user's rule stays in its place, and nothing
    * is written when nothing differs.

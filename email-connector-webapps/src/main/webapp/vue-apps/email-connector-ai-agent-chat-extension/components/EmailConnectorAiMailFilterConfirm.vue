@@ -148,7 +148,7 @@ export default {
       const preview = this.card?.preview;
       if (!preview) {
         return null;
-      } else if (preview.notPreviewable) {
+      } else if (preview.notPreviewable?.length) {
         return this.$t('AiAgentChat.mailFilter.preview.notPreviewable');
       }
       return this.$t(preview.approximate ? 'AiAgentChat.mailFilter.preview.approximate' : 'AiAgentChat.mailFilter.preview.exact',
@@ -174,6 +174,9 @@ export default {
      * @returns {Promise<boolean>} true when the call may be confirmed
      */
     async readyToConfirm() {
+      if (this.loading) {
+        return false;
+      }
       const shown = this.card;
       const card = await this.readCard();
       const same = !!shown && !!card

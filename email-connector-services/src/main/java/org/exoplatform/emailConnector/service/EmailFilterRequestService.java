@@ -77,6 +77,10 @@ public class EmailFilterRequestService {
   /** Where the filter runs: in eXo, after each sync. */
   public static final String             ON_EXO           = "EXO";
 
+  /** What the assistant is told of a failure. */
+  static final String                    FAILED           = "The mail filters can't be read or changed right now. Read them again with "
+      + "list_mail_filters before trying again, or tell the user to try later.";
+
   /** The refusal of a server filter the mail server can't be asked about. */
   static final String                    SERVER_UNREAD    = "The user's mail server can't be used right now, so its filters "
       + "can't be read or changed. Tell the user to try again later.";
@@ -138,7 +142,7 @@ public class EmailFilterRequestService {
   public MailFilterListModel list(String username) {
     try {
       List<EmailFilter> own = emailFilterService.readFilters(username);
-      Names names = names(username);
+      MailFilterNames names = names(username);
       List<MailFilterModel> filters = new ArrayList<>();
       String note = null;
       try {
@@ -152,7 +156,7 @@ public class EmailFilterRequestService {
       folders.add(ARCHIVE_NAME);
       ownFolders(username).stream().filter(EmailFolder::isSyncEnabled).map(EmailFolder::getDisplayName).forEach(folders::add);
       return new MailFilterListModel(filters, folders, List.copyOf(names.categories().values()), note);
-    } catch (ObjectNotFoundException | IllegalAccessException e) {
+    } catch (Exception e) {
       throw refusal(e);
     }
   }
@@ -179,7 +183,7 @@ public class EmailFilterRequestService {
    * @throws MailFilterRefusedException when the change would be refused
    */
   public MailFilterCard card(String tool, String username, MailFilterRequest request) {
-    Prepared prepared = prepare(tool, username, request);
+    MailFilterChange prepared = prepare(tool, username, request);
     boolean runs = MailFilterRequest.CREATE.equals(tool)
         || MailFilterRequest.SET_ENABLED.equals(tool) && Boolean.TRUE.equals(request.enabled());
     return new MailFilterCard(toModel(prepared.filter(), prepared.names()),
@@ -197,7 +201,7 @@ public class EmailFilterRequestService {
    * @throws MailFilterRefusedException when it is refused; nothing changed then
    */
   public MailFilterModel apply(String tool, String username, MailFilterRequest request) {
-    Prepared prepared = prepare(tool, username, request);
+    MailFilterChange prepared = prepare(tool, username, request);
     EmailFilter filter = prepared.filter();
     String ref = prepared.ref();
     Long id = prepared.id();
@@ -212,14 +216,12 @@ public class EmailFilterRequestService {
       } else if (filter.isEnabled() || MailFilterRequest.CREATE.equals(tool)) {
         saved = emailFilterService.saveRouted(username, null, filter, ref, id, prepared.agreement(), false);
       } else if (ref == null) {
-        // Turned off where it is: never moved to the mail server, nor its forward checked.
-        saved = emailFilterService.updateFilter(username, null, id, filter, false, false);
+        saved = emailFilterService.turnOffFilter(username, id);
       } else {
-        emailServerRuleService.saveRule(username, null, ref, EmailFilterService.serverRuleOf(filter), false, false);
+        emailServerRuleService.turnOffRule(username, ref);
       }
       return toModel(saved, prepared.names());
-    } catch (ObjectNotFoundException | IllegalAccessException | ServerRuleUnavailableException | ServerRuleConflictException
-        | ServerRuleUnsupportedException | IllegalArgumentException e) {
+    } catch (Exception e) {
       throw refusal(e);
     }
   }
@@ -233,13 +235,13 @@ public class EmailFilterRequestService {
    * @return the filter as it becomes, or as it is for a deletion
    * @throws MailFilterRefusedException when it is refused
    */
-  private Prepared prepare(String tool, String username, MailFilterRequest request) {
+  private MailFilterChange prepare(String tool, String username, MailFilterRequest request) {
     try {
       return switch (tool) {
       case MailFilterRequest.CREATE -> prepareCreation(username, request);
       case MailFilterRequest.SET_ENABLED -> prepareSwitch(username, request);
       case MailFilterRequest.DELETE -> {
-        Prepared stored = stored(username, request);
+        MailFilterChange stored = stored(username, request);
         if (stored.filter().isProvided()) {
           throw new MailFilterRefusedException(MESSAGES.get(EmailFilterService.PROVIDED));
         }
@@ -247,7 +249,7 @@ public class EmailFilterRequestService {
       }
       default -> throw new MailFilterRefusedException("Unknown mail filter change.");
       };
-    } catch (ObjectNotFoundException | IllegalAccessException | ServerRuleUnavailableException | IllegalArgumentException e) {
+    } catch (Exception e) {
       throw refusal(e);
     }
   }
@@ -262,7 +264,7 @@ public class EmailFilterRequestService {
    * @throws IllegalAccessException when the user may not use their mailbox's filters
    * @throws ServerRuleUnavailableException when the server, needed, cannot be used
    */
-  private Prepared prepareCreation(String username, MailFilterRequest request) throws ObjectNotFoundException,
+  private MailFilterChange prepareCreation(String username, MailFilterRequest request) throws ObjectNotFoundException,
                                                                                IllegalAccessException,
                                                                                ServerRuleUnavailableException {
     List<EmailFilter> own = emailFilterService.readFilters(username);
@@ -282,7 +284,7 @@ public class EmailFilterRequestService {
           + "say what the assistant is asked, or leave them out.");
     }
     checkNewName(username, request.name(), own);
-    Names names = names(username);
+    MailFilterNames names = names(username);
     EmailFilter filter = new EmailFilter();
     filter.setName(request.name());
     filter.setEnabled(!Boolean.FALSE.equals(request.enabled()));
@@ -294,7 +296,7 @@ public class EmailFilterRequestService {
     if (!EmailFilter.KIND_SERVER.equals(planned.getKind()) && own.size() >= EmailFilterService.MAX_FILTERS) {
       throw new IllegalArgumentException(EmailFilterService.TOO_MANY);
     }
-    return new Prepared(planned, null, null, agreement(username, planned, request), names);
+    return new MailFilterChange(planned, null, null, agreement(username, planned, request), names);
   }
 
   /**
@@ -309,13 +311,13 @@ public class EmailFilterRequestService {
    *           the filter forwards where the forwarding checks do not allow
    * @throws ServerRuleUnavailableException when the server, needed, cannot be used
    */
-  private Prepared prepareSwitch(String username, MailFilterRequest request) throws ObjectNotFoundException,
+  private MailFilterChange prepareSwitch(String username, MailFilterRequest request) throws ObjectNotFoundException,
                                                                              IllegalAccessException,
                                                                              ServerRuleUnavailableException {
     if (request.enabled() == null) {
       throw new MailFilterRefusedException("enabled is missing: send true to turn the filter on, false to turn it off.");
     }
-    Prepared stored = stored(username, request);
+    MailFilterChange stored = stored(username, request);
     if (stored.filter().isEnabled() == request.enabled()) {
       throw new MailFilterRefusedException(request.enabled() ? "This filter is already on: tell the user."
                                                              : "This filter is already off: tell the user.");
@@ -329,7 +331,7 @@ public class EmailFilterRequestService {
     planned.setId(filter.getId());
     planned.setServerRuleRef(filter.getServerRuleRef());
     planned.setProvided(filter.isProvided());
-    return new Prepared(planned, stored.id(), stored.ref(), agreement(username, planned, request), stored.names());
+    return new MailFilterChange(planned, stored.id(), stored.ref(), agreement(username, planned, request), stored.names());
   }
 
   /**
@@ -342,12 +344,12 @@ public class EmailFilterRequestService {
    * @throws IllegalAccessException when the user may not use their mailbox's filters
    * @throws ServerRuleUnavailableException when the server, needed, cannot be read
    */
-  private Prepared stored(String username, MailFilterRequest request) throws ObjectNotFoundException,
+  private MailFilterChange stored(String username, MailFilterRequest request) throws ObjectNotFoundException,
                                                                       IllegalAccessException,
                                                                       ServerRuleUnavailableException {
     List<EmailFilter> own = emailFilterService.readFilters(username);
     String filterId = StringUtils.defaultString(request.filterId());
-    Names names = names(username);
+    MailFilterNames names = names(username);
     EmailFilter filter = null;
     if (filterId.startsWith(SERVER_PREFIX)) {
       ServerRule rule = serverRules(username).stream()
@@ -370,7 +372,7 @@ public class EmailFilterRequestService {
           + "list_mail_filters, pass both exactly as it gives them, and tell the user if the filter changed.");
     }
     boolean server = filterId.startsWith(SERVER_PREFIX);
-    return new Prepared(filter,
+    return new MailFilterChange(filter,
                         server ? null : filter.getId(),
                         server ? filterId.substring(SERVER_PREFIX.length()) : null,
                         false,
@@ -434,7 +436,7 @@ public class EmailFilterRequestService {
    * @return the conditions
    * @throws MailFilterRefusedException for the first one that is not valid
    */
-  private static List<ServerRule.Condition> conditions(List<MailFilterConditionModel> requested, Names names) {
+  private static List<ServerRule.Condition> conditions(List<MailFilterConditionModel> requested, MailFilterNames names) {
     List<ServerRule.Condition> conditions = new ArrayList<>();
     for (int i = 0; i < requested.size(); i++) {
       MailFilterConditionModel condition = requested.get(i);
@@ -474,7 +476,7 @@ public class EmailFilterRequestService {
    * @return the actions
    * @throws MailFilterRefusedException for the first one that is not valid
    */
-  private List<FilterAction> actions(String username, MailFilterRequest request, Names names) {
+  private List<FilterAction> actions(String username, MailFilterRequest request, MailFilterNames names) {
     List<FilterAction> actions = new ArrayList<>();
     if (request.assistantInstruction() != null) {
       List<String> outputs = request.assistantOutputs().isEmpty() ? DEFAULT_OUTPUTS
@@ -655,7 +657,7 @@ public class EmailFilterRequestService {
    * @param names the user's folders and categories
    * @return it as the assistant and the card read it
    */
-  private static MailFilterModel toModel(EmailFilter filter, Names names) {
+  private static MailFilterModel toModel(EmailFilter filter, MailFilterNames names) {
     boolean server = EmailFilter.KIND_SERVER.equals(filter.getKind());
     String filterId = filter.getId() == null ? null : EXO_PREFIX + filter.getId();
     if (server) {
@@ -722,7 +724,7 @@ public class EmailFilterRequestService {
    * @param username the user
    * @return the names
    */
-  private Names names(String username) {
+  private MailFilterNames names(String username) {
     Map<String, String> folders = new LinkedHashMap<>();
     folders.put(MailFolder.ARCHIVE, ARCHIVE_NAME);
     ownFolders(username).forEach(folder -> folders.put(folder.getKey(), folder.getDisplayName()));
@@ -733,14 +735,15 @@ public class EmailFilterRequestService {
       categories.put(category.getId(), category.getName());
       keys.put(category.getId(), category.getNameId());
     }
-    return new Names(folders, categories, keys);
+    return new MailFilterNames(folders, categories, keys);
   }
 
   /**
    * Words a refusal of the filters' services.
    *
    * @param e the refusal
-   * @return the refusal in words; a failure that is none of theirs is thrown as it is
+   * @return the refusal in words; a failure that is none of theirs is logged, its cause
+   *         never told to the assistant
    */
   private static MailFilterRefusedException refusal(Exception e) {
     if (e instanceof MailFilterRefusedException refused) {
@@ -757,7 +760,8 @@ public class EmailFilterRequestService {
       message = "The user's mail server can't run this filter. Suggest other conditions or actions.";
     }
     if (message == null && !code.startsWith("emailConnector.")) {
-      throw e instanceof RuntimeException failure ? failure : new IllegalStateException(e);
+      LOG.warn("A change or a read of mail filters asked by an assistant failed", e);
+      message = FAILED;
     }
     return new MailFilterRefusedException(message == null ? "The filter is refused as it is. The user can create or change it in "
         + "their mail settings, under Email filters." : message, e);
@@ -832,91 +836,6 @@ public class EmailFilterRequestService {
                  "This address is not confirmed for forwarding. The user confirms it in their mail settings first; you can't do it.");
     messages.put(ForwardingGuard.OWN_ADDRESS, "This is the user's own address: a copy can't be forwarded to it.");
     return Map.copyOf(messages);
-  }
-
-  /**
-   * A change, read and checked.
-   *
-   * @param filter the filter as it becomes, or as it is for a deletion
-   * @param id its id, for one eXo keeps
-   * @param ref its reference, for one the mail server keeps
-   * @param agreement whether approving agrees that eXo manages the server's filters
-   * @param names the user's folders and categories
-   */
-  private record Prepared(EmailFilter filter, Long id, String ref, boolean agreement, Names names) {
-  }
-
-  /**
-   * The names of the user's folders and categories.
-   *
-   * @param folders the folders' names by key
-   * @param categories the categories' names by id
-   * @param keys the categories' stable keys by id
-   */
-  private record Names(Map<String, String> folders, Map<Long, String> categories, Map<Long, String> keys) {
-
-    /**
-     * These names, with the folders a server rule names by their path only.
-     *
-     * @param rule the rule
-     * @return the names
-     */
-    Names with(ServerRule rule) {
-      Map<String, String> all = new LinkedHashMap<>(folders);
-      rule.actions()
-          .stream()
-          .filter(action -> action.folderPath() != null)
-          .forEach(action -> all.putIfAbsent(action.folderKey(), action.folderPath()));
-      return new Names(all, categories, keys);
-    }
-
-    /**
-     * @param name a category's name, or its stable key
-     * @return its id, or null when it is none of the user's
-     */
-    Long categoryId(String name) {
-      return name == null ? null
-                          : categories.keySet()
-                                      .stream()
-                                      .filter(id -> name.equalsIgnoreCase(categories.get(id)) || name.equals(keys.get(id)))
-                                      .findFirst()
-                                      .orElse(null);
-    }
-
-    /**
-     * @param name a category's name, or its stable key
-     * @return its stable key, or null when it is none of the user's
-     */
-    String categoryKey(String name) {
-      Long id = categoryId(name);
-      return id == null ? null : keys.get(id);
-    }
-
-    /**
-     * @param condition a condition
-     * @return it with its category's name
-     */
-    MailFilterConditionModel condition(ServerRule.Condition condition) {
-      String value = condition.value();
-      if (FilterConditionEvaluator.CATEGORY.equals(condition.field())) {
-        Long id = categoryId(value);
-        value = id == null ? value : categories.get(id);
-      }
-      return new MailFilterConditionModel(condition.field(), condition.operator(), value, condition.header());
-    }
-
-    /**
-     * @param action an action
-     * @return it with its folder's and category's names, or their keys when unknown
-     */
-    MailFilterActionModel action(FilterAction action) {
-      String folder = FilterAction.MOVE_TO_FOLDER.equals(action.type()) ? folders.getOrDefault(action.folderKey(), action.folderKey())
-                                                                       : null;
-      String category = action.categoryId() == null ? null
-                                                    : categories.getOrDefault(action.categoryId(),
-                                                                              String.valueOf(action.categoryId()));
-      return new MailFilterActionModel(action.type(), folder, category, action.destination());
-    }
   }
 
 }

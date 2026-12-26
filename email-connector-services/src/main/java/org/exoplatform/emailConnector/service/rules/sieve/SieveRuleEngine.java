@@ -323,7 +323,10 @@ public class SieveRuleEngine implements ServerRuleEngine {
     ServerRule validated = rule.validated();
     ManageSieveClient client = open(session);
     try {
-      requireSupported(client, validated);
+      if (validated.enabled() || validated.ref() == null) {
+        // A rule switched off is not run: stopping one never needs what it did.
+        requireSupported(client, validated);
+      }
       List<SieveScriptInfo> scripts = client.listScripts();
       ExoSieveScript base = current(client, scripts, expectedScriptHash);
       List<ServerRule> rules = new ArrayList<>(base.getRules());

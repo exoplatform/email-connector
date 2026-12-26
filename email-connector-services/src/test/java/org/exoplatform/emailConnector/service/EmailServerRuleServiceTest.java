@@ -371,6 +371,31 @@ public class EmailServerRuleServiceTest {
   }
 
   /**
+   * A rule is turned off as the server holds it (EXO-98315): with its folder gone, its
+   * forward not looked at, and no agreement asked. A rule the user doesn't have, or the
+   * server half of an eXo one, is not found.
+   *
+   * @throws Exception on failure
+   */
+  @Test
+  public void testTurningARuleOffNeedsNothingItDid() throws Exception {
+    ServerRule files = new ServerRule("1", "Acme", true, true, List.of(FROM_ACME),
+                                      List.of(new Action("MOVE_TO_FOLDER", "CUSTOM:6", "Gone/Acme", null),
+                                              new Action(ServerRule.FORWARD, null, null, null, "bob@example.org")), true);
+    ServerRule half = new ServerRule("2", "Half", true, true, List.of(FROM_ACME), List.of(new Action(ServerRule.TAG, null, null, "exo")), false);
+    when(engine.listRules(session)).thenReturn(new ServerRuleSet(List.of(files, half), ServerRulesState.OWN, null, null));
+    ArgumentCaptor<ServerRule> saved = ArgumentCaptor.forClass(ServerRule.class);
+    when(engine.saveRule(eq(session), saved.capture(), any())).thenReturn(written("h"));
+
+    service.turnOffRule(USERNAME, "1");
+
+    assertEquals(new ServerRule("1", "Acme", false, true, files.conditions(), files.actions(), true), saved.getValue());
+    verify(emailForwardingService, never()).requireRuleForwardsAllowed(any(), any());
+    assertThrows(ObjectNotFoundException.class, () -> service.turnOffRule(USERNAME, "2"));
+    assertThrows(ObjectNotFoundException.class, () -> service.turnOffRule(USERNAME, "9"));
+  }
+
+  /**
    * EXO-90839: after a folder was renamed or moved from eXo, every rule eXo manages that
    * files into it -- or into a folder inside it -- is written again with the folder's new
    * full name, resolved by its key; a rule filing elsewhere is left alone.

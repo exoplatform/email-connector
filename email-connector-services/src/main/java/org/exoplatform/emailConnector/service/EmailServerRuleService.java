@@ -253,6 +253,38 @@ public class EmailServerRuleService {
   }
 
   /**
+   * Turns off a rule of the user's mail server, as it is there: neither its folder nor its
+   * forward is checked, and no agreement is asked, as for a deletion, so that nothing keeps
+   * a user from stopping a rule.
+   *
+   * @param username the user
+   * @param ref the rule
+   * @throws ObjectNotFoundException when the user has no mailbox or no such rule
+   * @throws IllegalAccessException when the user may not use their connection
+   * @throws ServerRuleUnavailableException when the server cannot be reached
+   * @throws ServerRuleConflictException when another program changed the rules
+   * @throws ServerRuleUnsupportedException when the server keeps no rules
+   */
+  public void turnOffRule(String username, String ref) throws ObjectNotFoundException,
+                                                       IllegalAccessException,
+                                                       ServerRuleUnavailableException,
+                                                       ServerRuleConflictException,
+                                                       ServerRuleUnsupportedException {
+    ServerRuleEngine engine = engineOf(username, null);
+    try (MailboxAclSession session = emailDelegationService.openOwnSession(username)) {
+      ServerRule rule = engine.listRules(session)
+                              .rules()
+                              .stream()
+                              .filter(listed -> !listed.isHop() && StringUtils.equals(listed.ref(), ref))
+                              .findFirst()
+                              .orElseThrow(() -> new ObjectNotFoundException(ServerRule.INVALID));
+      ServerRule off = new ServerRule(ref, rule.name(), false, rule.matchAll(), rule.conditions(), rule.actions(), rule.stop());
+      recordWrite(username, engine.saveRule(session, off, storedHash(username)));
+      LOG.info("Server rule {} turned off by user {} on connector {}", ref, username, session.connector().getId());
+    }
+  }
+
+  /**
    * Deletes one of the caller's server rules, and publishes.
    *
    * @param username the caller, from the request's session
