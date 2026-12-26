@@ -38,6 +38,15 @@ extensionRegistry.registerExtension('ai-agent', 'tool-confirm', {
   componentName: 'email-connector-ai-scheduled-send-confirm',
 }));
 
+/*
+ * The approval card of the mail filter tools (EXO-98315), drawn from the server's own
+ * reading of the call.
+ */
+['create_mail_filter', 'set_mail_filter_enabled', 'delete_mail_filter'].forEach(id => extensionRegistry.registerExtension('ai-agent', 'tool-confirm', {
+  id,
+  componentName: 'email-connector-ai-mail-filter-confirm',
+}));
+
 /**
  * The mail icon in the header of the automation form, which opens the email filters:
  * no automation runs on an incoming mail, the user's email filters react to it

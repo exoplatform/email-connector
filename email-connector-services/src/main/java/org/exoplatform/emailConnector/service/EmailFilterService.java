@@ -452,6 +452,65 @@ public class EmailFilterService {
   }
 
   /**
+   * The caller's eXo rules as {@link #getFilters} answers them, without giving the owner
+   * the rule the product provides when they don't have it yet: a read that writes
+   * nothing.
+   *
+   * @param username the caller, from the request's session
+   * @return the rules, in the order they run
+   * @throws ObjectNotFoundException when the feature is off, or no mailbox is connected
+   * @throws IllegalAccessException when the caller may not use their connector
+   */
+  public List<EmailFilter> readFilters(String username) throws ObjectNotFoundException, IllegalAccessException {
+    checkOwnMailbox(username, null);
+    return withProvided(username, emailFilterStorage.getFilters(username));
+  }
+
+  /**
+   * What {@link #saveRouted} would save, checked and saving nothing: the filter
+   * normalised, with the kind it would run as. Unlike a save, a forward's destination is
+   * checked even when the filter is switched off, so that none is ever prepared for an
+   * address that was not confirmed.
+   *
+   * @param username the caller, from the request's session
+   * @param input the filter; its kind is ignored
+   * @param fromServer whether the filter is a server rule now
+   * @return a new filter, normalised, its kind set
+   * @throws ObjectNotFoundException when the feature is off, or no mailbox is connected
+   * @throws IllegalAccessException when the caller may not use their connector, or the
+   *           filter forwards where the forwarding checks do not allow
+   * @throws IllegalArgumentException with a message code, as {@link #saveRouted}
+   * @throws ServerRuleUnavailableException when the server, needed, cannot be used
+   */
+  public EmailFilter plan(String username, EmailFilter input, boolean fromServer) throws ObjectNotFoundException,
+                                                                                  IllegalAccessException,
+                                                                                  ServerRuleUnavailableException {
+    checkOwnMailbox(username, null);
+    if (input == null) {
+      throw new IllegalArgumentException(ServerRule.INVALID);
+    }
+    ServerRule rule = serverRuleOf(input);
+    emailForwardingService.requireRuleForwardsAllowed(username, rule.actions());
+    EmailFilter routed = copyOf(input);
+    routed.setKind(route(input, capabilitiesFor(username, input, fromServer)));
+    if (!EmailFilter.KIND_SERVER.equals(routed.getKind())) {
+      return validated(username, routed);
+    }
+    List<ServerRule.Action> located = new ArrayList<>();
+    for (ServerRule.Action action : rule.actions()) {
+      if (ServerRule.MOVE_TO_FOLDER.equalsIgnoreCase(action.type().trim())) {
+        ownFolder(username, action.folderKey());
+      }
+      // The folder's path is resolved by the save; only its presence is checked here.
+      located.add(new ServerRule.Action(action.type(), action.folderKey(), action.type(), null, action.destination()));
+    }
+    ServerRule checked = rule.withActions(located).validated();
+    routed.setName(checked.name());
+    routed.setConditions(checked.conditions());
+    return routed;
+  }
+
+  /**
    * Gives the owner their "Important mail" rule, once: an assistant on the mail the
    * Important category reaches, switched off until they turn it on, last in the order.
    * A per-owner marker ({@link #SEED_SCOPE}, {@link #SEED_IMPORTANT_KEY}) records that
@@ -836,6 +895,33 @@ public class EmailFilterService {
       removeHop(username, existing, republish);
     }
     return saveFilterRow(username, filter, now());
+  }
+
+  /**
+   * Turns off one of the user's rules eXo keeps, as it is stored: neither its folder, its
+   * category nor its forward is checked, so that nothing keeps a user from stopping a rule.
+   *
+   * @param username the user
+   * @param id the rule
+   * @return the rule, off
+   * @throws ObjectNotFoundException when the user has no such rule
+   * @throws IllegalAccessException when the user may not use their connection
+   * @throws ServerRuleUnavailableException when the server half of a live rule cannot be
+   *           removed
+   * @throws ServerRuleConflictException when another program changed the server's rules
+   */
+  public EmailFilter turnOffFilter(String username, long id) throws ObjectNotFoundException,
+                                                             IllegalAccessException,
+                                                             ServerRuleUnavailableException,
+                                                             ServerRuleConflictException {
+    checkOwnMailbox(username, null);
+    EmailFilter existing = ownFilter(username, id);
+    if (isLiveHop(existing)) {
+      removeHop(username, existing, false);
+    }
+    EmailFilter off = copyOf(existing);
+    off.setEnabled(false);
+    return saveFilterRow(username, off, now());
   }
 
   /**

@@ -653,6 +653,51 @@ public class EmailFilterRoutingTest {
   }
 
   /**
+   * A stored rule is turned off with its folder and its category gone (EXO-98315), its
+   * server half removed first.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void turningOffNeedsNeitherTheFolderNorTheCategory() throws Exception {
+    EmailFilter lost = stored(rule(EmailFilter.KIND_HOP,
+                                   List.of(FROM_ACME),
+                                   new FilterAction(FilterAction.MOVE_TO_FOLDER, "CUSTOM:404", null, null, null, null, null),
+                                   new FilterAction(FilterAction.ADD_CATEGORY, null, 404L, null, null, null, null)));
+    lost.setEnabled(true);
+    lost.setTagKeyword("exo-1");
+    lost.setServerRuleRef("7");
+
+    EmailFilter off = service.turnOffFilter(USERNAME, lost.getId());
+
+    assertFalse(off.isEnabled());
+    assertEquals(lost.getActions(), off.getActions());
+    verify(emailServerRuleService).reconcileHops(eq(USERNAME), any(), eq(false), eq(false), eq(false));
+    assertThrows(ObjectNotFoundException.class, () -> service.turnOffFilter(USERNAME, 404L));
+  }
+
+  /**
+   * A plan tells the kind a save would give and saves nothing; it checks the forward of a
+   * filter switched off too, unlike a save (EXO-98315).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aPlanChecksAndSavesNothing() throws Exception {
+    assertEquals(EmailFilter.KIND_SERVER, service.plan(USERNAME, filter(List.of(FROM_ACME), action(FilterAction.STAR)), false).getKind());
+    assertEquals(EmailFilter.KIND_EXO, service.plan(USERNAME, filter(List.of(BODY_INVOICE), action(FilterAction.STAR)), false).getKind());
+    assertThrows(IllegalArgumentException.class,
+                 () -> service.plan(USERNAME, filter(List.of(FROM_ACME), action(FilterAction.DELETE), action(FilterAction.MARK_JUNK)), false));
+    EmailFilter off = filter(List.of(FROM_ACME), forwardTo("bob@example.org"));
+    off.setEnabled(false);
+    doThrow(new IllegalAccessException("emailConnector.forwarding.destination.notConfirmed")).when(emailForwardingService)
+                                                                                                .requireRuleForwardsAllowed(eq(USERNAME), any());
+    assertThrows(IllegalAccessException.class, () -> service.plan(USERNAME, off, false));
+    verify(emailServerRuleService, never()).saveRule(any(), any(), any(), any(), anyBoolean(), anyBoolean());
+    assertTrue(filters.isEmpty());
+  }
+
+  /**
    * A forward action.
    *
    * @param destination where

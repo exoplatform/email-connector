@@ -780,6 +780,28 @@ public class SieveRuleEngineTest {
   }
 
   /**
+   * A rule is switched off even on a server that lost the extension it needs (EXO-98315):
+   * a rule that isn't run needs nothing. Switching it on again is refused.
+   *
+   * @throws Exception on failure
+   */
+  @Test
+  public void testARuleIsSwitchedOffWithoutItsExtensions() throws Exception {
+    ServerRule on = engine.saveRule(session, ExoSieveScriptTest.acmeInvoices().withRef(null), null).rules().get(0);
+    server.sieveExtensions("imap4flags include");
+    ServerRule off = new ServerRule(on.ref(), on.name(), false, on.matchAll(), on.conditions(), on.actions(), on.stop());
+    assertFalse(engine.saveRule(session, off, null).rules().get(0).enabled());
+    assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, on, null));
+    ServerRule edited = new ServerRule(on.ref(), on.name(), false, !on.matchAll(), on.conditions(), on.actions(), on.stop());
+    assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, edited, null), "an edit is no switch-off");
+    List<ServerRule.Action> actions = List.of(new ServerRule.Action(ServerRule.MOVE_TO_FOLDER, "CUSTOM:99", "Elsewhere", null));
+    ServerRule acting = new ServerRule(on.ref(), on.name(), false, on.matchAll(), on.conditions(), actions, on.stop());
+    assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, acting, null), "other actions");
+    ServerRule matching = new ServerRule(on.ref(), on.name(), false, on.matchAll(), ExoSieveScriptTest.listsRead().conditions(), on.actions(), on.stop());
+    assertThrows(ServerRuleUnsupportedException.class, () -> engine.saveRule(session, matching, null), "other conditions");
+  }
+
+  /**
    * Reconciliation keeps exactly the hops it is given: a missing or changed one is
    * written, one no longer given is removed, a user's rule stays in its place, and nothing
    * is written when nothing differs.

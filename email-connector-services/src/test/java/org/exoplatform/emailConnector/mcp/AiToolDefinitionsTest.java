@@ -49,7 +49,7 @@ class AiToolDefinitionsTest {
 
   /** The tool plugin classes whose public methods become MCP tools. */
   private static final List<Class<?>> TOOL_PLUGINS   =
-                                                   List.of(EmailMcpTool.class, EmailContactMcpTool.class);
+                                                   List.of(EmailMcpTool.class, EmailContactMcpTool.class, EmailFilterMcpTool.class);
 
   /** The tools that must carry {@code require_approval: true}. */
   private static final Set<String>    APPROVAL_TOOLS =
@@ -67,7 +67,10 @@ class AiToolDefinitionsTest {
                                                             "delete_email_draft",
                                                             "schedule_email_draft",
                                                             "reschedule_email",
-                                                            "cancel_scheduled_email");
+                                                            "cancel_scheduled_email",
+                                                            "create_mail_filter",
+                                                            "set_mail_filter_enabled",
+                                                            "delete_mail_filter");
 
   /**
    * Every public tool method must be declared in the JSON, and every JSON entry
@@ -114,11 +117,29 @@ class AiToolDefinitionsTest {
                               "create_email_draft",
                               "update_email_draft",
                               "list_email_drafts",
-                              "list_scheduled_emails")) {
+                              "list_scheduled_emails",
+                              "list_mail_filters")) {
       JsonNode tool = definitions.get(name);
       assertFalse(tool == null || tool.path("require_approval").asBoolean(false),
                   "Read tool " + name + " must not be approval-gated");
     }
+  }
+
+  /**
+   * EXO-98315 -- the tools that change a mail filter, and only they, always show their
+   * card, which no administrator switches off; and the check before the card covers each.
+   *
+   * @throws Exception when the definitions cannot be read
+   */
+  @Test
+  void theToolsThatChangeAMailFilterAlwaysAsk() throws Exception {
+    Set<String> marked = new TreeSet<>();
+    readDefinitions().forEach((name, tool) -> {
+      if (tool.path("always_ask").asBoolean(false)) {
+        marked.add(name);
+      }
+    });
+    assertEquals(new TreeSet<>(EmailFilterWritePrecheck.TOOLS), marked);
   }
 
   /**

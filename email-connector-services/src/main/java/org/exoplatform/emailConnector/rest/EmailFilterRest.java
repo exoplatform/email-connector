@@ -32,11 +32,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.emailConnector.exception.ForwardingRefusedException;
+import org.exoplatform.emailConnector.exception.MailFilterOutdatedException;
 import org.exoplatform.emailConnector.exception.ServerRuleConflictException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnavailableException;
 import org.exoplatform.emailConnector.exception.ServerRuleUnsupportedException;
@@ -47,11 +49,14 @@ import org.exoplatform.emailConnector.model.EmailFilterSuggestionCounts;
 import org.exoplatform.emailConnector.model.EmailWaitingSuggestionMail;
 import org.exoplatform.emailConnector.model.FilterApplyReport;
 import org.exoplatform.emailConnector.model.FilterPreview;
+import org.exoplatform.emailConnector.model.MailFilterCard;
+import org.exoplatform.emailConnector.model.MailFilterRequest;
 import org.exoplatform.emailConnector.model.ServerRule;
 import org.exoplatform.emailConnector.model.ServerRuleCapabilities;
 import org.exoplatform.emailConnector.model.ServerRulesSettings;
 import org.exoplatform.emailConnector.service.EmailBoxService;
 import org.exoplatform.emailConnector.service.EmailFilterProposalService;
+import org.exoplatform.emailConnector.service.EmailFilterRequestService;
 import org.exoplatform.emailConnector.service.EmailFilterService;
 import org.exoplatform.emailConnector.service.EmailServerRuleService;
 
@@ -107,6 +112,9 @@ public class EmailFilterRest {
   @Autowired
   private EmailBoxService            emailBoxService;
 
+  @Autowired
+  private EmailFilterRequestService  emailFilterRequestService;
+
   private static final String    FILTER_BAD_REQUEST      = "An invalid value (emailConnector.rules.name.invalid, .condition.invalid, "
       + ".action.invalid, emailConnector.filters.kind.invalid, .scope.invalid, .agent.invalid), a folder or category that is not "
       + "the caller's (emailConnector.folder.unknown, .notMirrored, emailConnector.filters.category.unknown), too many rules "
@@ -119,6 +127,61 @@ public class EmailFilterRest {
 
   private static final String    FORBIDDEN_DESCRIPTION   = "Asked from someone else's mailbox (emailConnector.rules.ownMailboxOnly), "
       + "or the connector may not be used";
+
+  /**
+   * What the approval card of an assistant's change of the caller's filters shows.
+   *
+   * @param request the HTTP request, carrying the authenticated user
+   * @param tool the tool the assistant called
+   * @param arguments its arguments
+   * @return the filter as the server reads the call; nothing is changed
+   */
+  @PostMapping("/card/{tool}")
+  @Secured("users")
+  @Operation(summary = "Reads what an assistant's change of the caller's filters would do", method = "POST",
+      description = "For the approval card of create_mail_filter, set_mail_filter_enabled and delete_mail_filter: the filter "
+          + "with its folders and categories by name, whether approving also agrees that eXo manages the server's filters, and "
+          + "how many mails of the inbox match. Changes nothing. Own mailbox only.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+      @ApiResponse(responseCode = "400", description = "The change would be refused"),
+      @ApiResponse(responseCode = "409", description = "The filter is no longer as the assistant read it") })
+  public MailFilterCard getChangeCard(HttpServletRequest request,
+                                      @Parameter(description = "The tool the assistant called")
+                                      @PathVariable("tool")
+                                      String tool,
+                                      @RequestBody
+                                      Map<String, Object> arguments) {
+    return read(() -> emailFilterRequestService.card(tool, request.getRemoteUser(), MailFilterRequest.of(arguments)));
+  }
+
+  /**
+   * Records the agreement the approval card of an assistant's change asks for, as the
+   * caller confirms it.
+   *
+   * @param request the HTTP request, carrying the authenticated user
+   * @param tool the tool the assistant called
+   * @param arguments its arguments
+   */
+  @PostMapping("/card/{tool}/agreement")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  @Secured("users")
+  @Operation(summary = "Records that the caller agrees that eXo manages the server's filters", method = "POST",
+      description = "Sent by the approval card that asks for it, when the caller confirms. The filter itself is not changed. "
+          + "Nothing is recorded when the change would be refused, or doesn't need it. Own mailbox only.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "204", description = "Recorded, or not needed"),
+      @ApiResponse(responseCode = "400", description = "The change would be refused"),
+      @ApiResponse(responseCode = "409", description = "The filter is no longer as the assistant read it") })
+  public void agreeToChange(HttpServletRequest request,
+                            @Parameter(description = "The tool the assistant called")
+                            @PathVariable("tool")
+                            String tool,
+                            @RequestBody
+                            Map<String, Object> arguments) {
+    read(() -> {
+      emailFilterRequestService.agree(tool, request.getRemoteUser(), MailFilterRequest.of(arguments));
+      return null;
+    });
+  }
 
   /**
    * What the caller's mail server can do with filters, per form element.
@@ -966,6 +1029,8 @@ public class EmailFilterRest {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
     } catch (IllegalAccessException e) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+    } catch (MailFilterOutdatedException e) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
     } catch (IllegalArgumentException e) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
     }

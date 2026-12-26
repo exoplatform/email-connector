@@ -311,7 +311,7 @@ public class SieveRuleEngine implements ServerRuleEngine {
    * @throws ServerRuleConflictException when the policy refuses, or eXo's script changed
    *           outside eXo; nothing was written
    * @throws ServerRuleUnsupportedException when the server lacks an extension the rule
-   *           needs
+   *           needs, but for a rule only switched off, which nothing runs
    */
   @Override
   public ServerRuleSet saveRule(MailboxAclSession session,
@@ -323,7 +323,6 @@ public class SieveRuleEngine implements ServerRuleEngine {
     ServerRule validated = rule.validated();
     ManageSieveClient client = open(session);
     try {
-      requireSupported(client, validated);
       List<SieveScriptInfo> scripts = client.listScripts();
       ExoSieveScript base = current(client, scripts, expectedScriptHash);
       List<ServerRule> rules = new ArrayList<>(base.getRules());
@@ -335,6 +334,9 @@ public class SieveRuleEngine implements ServerRuleEngine {
       if (validated.isHop() || index >= 0 && rules.get(index).isHop()) {
         // Hops are the server half of eXo's own rules: written by reconciliation only.
         throw new IllegalArgumentException(ServerRule.INVALID_ACTION);
+      }
+      if (validated.enabled() || index < 0 || !doesTheSame(validated, rules.get(index))) {
+        requireSupported(client, validated);
       }
       if (index < 0) {
         rules.add(validated.withRef(ref));
@@ -747,6 +749,16 @@ public class SieveRuleEngine implements ServerRuleEngine {
       }
     }
     return new ServerRuleSet(rules, ServerRulesState.INACTIVE, active, hash);
+  }
+
+  /**
+   * @param rule a rule to write
+   * @param stored the rule it replaces
+   * @return whether both have the same conditions and actions
+   */
+  private static boolean doesTheSame(ServerRule rule, ServerRule stored) {
+    return rule.matchAll() == stored.matchAll() && rule.conditions().equals(stored.conditions())
+        && rule.actions().equals(stored.actions());
   }
 
   /**

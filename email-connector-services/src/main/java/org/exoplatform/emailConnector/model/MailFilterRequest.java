@@ -1,0 +1,245 @@
+/**
+ * Copyright (C) 2026 eXo Platform SAS
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <gnu.org/licenses>.
+ */
+package org.exoplatform.emailConnector.model;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import org.apache.commons.lang3.StringUtils;
+
+import org.exoplatform.emailConnector.exception.MailFilterRefusedException;
+import org.exoplatform.emailConnector.utils.HiddenCharacters;
+
+import io.meeds.mcp.server.util.McpToolUtils;
+
+/**
+ * A change of the user's mail filters as an assistant asked for it (EXO-98315): read the
+ * same way for the check before the approval card, for the card and for the change once
+ * approved.
+ *
+ * @param filterId the filter to change; null for a creation
+ * @param revision the filter's digest as it was read; null for a creation
+ * @param name the filter's name
+ * @param matchAll true when every condition must hold
+ * @param conditions the conditions, never null
+ * @param actions the actions, never null
+ * @param assistantInstruction what the filter's assistant is asked; null without one
+ * @param assistantOutputs what the assistant's answer may do, never null
+ * @param assistantSuggestsActions whether the assistant may suggest actions
+ * @param stopProcessing whether the filters after it are skipped
+ * @param enabled whether the filter runs once changed; null when not said
+ */
+public record MailFilterRequest(String filterId,
+                                String revision,
+                                String name,
+                                boolean matchAll,
+                                List<MailFilterConditionModel> conditions,
+                                List<MailFilterActionModel> actions,
+                                String assistantInstruction,
+                                List<String> assistantOutputs,
+                                boolean assistantSuggestsActions,
+                                boolean stopProcessing,
+                                Boolean enabled) {
+
+  /** The largest whole number a page reads without rounding it. */
+  private static final long    MAX_NUMBER  = (1L << 53) - 1;
+
+  /** More spaces in a row than an indented line needs. */
+  private static final Pattern LONG_SPACES = Pattern.compile("\\h{9,}+");
+
+  /** More than one blank line in a row. */
+  private static final Pattern BLANK_LINES = Pattern.compile("\\R(?:\\h*+\\R){2,}+");
+
+  /** The tool that creates a filter. */
+  public static final String CREATE      = "create_mail_filter";
+
+  /** The tool that turns a filter on or off. */
+  public static final String SET_ENABLED = "set_mail_filter_enabled";
+
+  /** The tool that deletes a filter. */
+  public static final String DELETE      = "delete_mail_filter";
+
+  /**
+   * Strips the texts, a blank one being absent, and reads an absent list as empty.
+   *
+   * @param filterId as declared
+   * @param revision as declared
+   * @param name as declared
+   * @param matchAll as declared
+   * @param conditions as declared
+   * @param actions as declared
+   * @param assistantInstruction as declared
+   * @param assistantOutputs as declared
+   * @param assistantSuggestsActions as declared
+   * @param stopProcessing as declared
+   * @param enabled as declared
+   */
+  public MailFilterRequest {
+    filterId = StringUtils.stripToNull(filterId);
+    revision = StringUtils.stripToNull(revision);
+    name = HiddenCharacters.withoutOuterSpaces(name);
+    conditions = conditions == null ? List.of() : conditions;
+    actions = actions == null ? List.of() : actions;
+    assistantInstruction = HiddenCharacters.withoutOuterSpaces(assistantInstruction);
+    if (assistantInstruction != null) {
+      // Blank lines, or spaces that wrap into some, could push its end out of the card's sight.
+      assistantInstruction = LONG_SPACES.matcher(assistantInstruction).replaceAll(" ");
+      assistantInstruction = BLANK_LINES.matcher(assistantInstruction).replaceAll("\n\n");
+    }
+    assistantOutputs = assistantOutputs == null ? List.of() : assistantOutputs.stream().map(StringUtils::stripToNull).toList();
+  }
+
+  /**
+   * Reads a tool call's arguments as the tool's method receives them: each name folded as
+   * the MCP server folds it. The card, which gets the names as sent, is refused when two of
+   * them name one argument, since the call keeps the first one only; the call, which gets
+   * them folded, never sees the second. Refused on both sides is a value of another type than expected,
+   * which the call may convert to one the card would not show.
+   *
+   * @param arguments the arguments, or null
+   * @return the request
+   * @throws MailFilterRefusedException when an argument is given twice, or is of another type
+   *           than expected
+   */
+  public static MailFilterRequest of(Map<String, Object> arguments) {
+    Map<String, Object> values = new HashMap<>();
+    if (arguments != null) {
+      arguments.forEach((sent, value) -> {
+        String name = McpToolUtils.toCamelCase(sent);
+        if (values.containsKey(name)) {
+          throw new MailFilterRefusedException("The argument " + sent + " is given twice: send each argument once.");
+        }
+        values.put(name, value);
+      });
+    }
+    List<MailFilterConditionModel> conditions = new ArrayList<>();
+    for (Map<?, ?> entry : entries(values, "conditions")) {
+      conditions.add(new MailFilterConditionModel(text(entry.get("field")),
+                                                  text(entry.get("operator")),
+                                                  text(entry.get("value")),
+                                                  text(entry.get("header"))));
+    }
+    List<MailFilterActionModel> actions = new ArrayList<>();
+    for (Map<?, ?> entry : entries(values, "actions")) {
+      actions.add(new MailFilterActionModel(text(entry.get("type")),
+                                            text(entry.get("folder")),
+                                            text(entry.get("category")),
+                                            text(entry.get("address"))));
+    }
+    List<String> outputs = new ArrayList<>();
+    list(values, "assistantOutputs").forEach(output -> outputs.add(text(output)));
+    return new MailFilterRequest(text(values.get("filterId")),
+                                 text(values.get("revision")),
+                                 text(values.get("name")),
+                                 !Boolean.FALSE.equals(flag(values, "matchAll")),
+                                 conditions,
+                                 actions,
+                                 text(values.get("assistantInstruction")),
+                                 outputs,
+                                 Boolean.TRUE.equals(flag(values, "assistantSuggestsActions")),
+                                 Boolean.TRUE.equals(flag(values, "stopProcessing")),
+                                 flag(values, "enabled"));
+  }
+
+  /**
+   * @param values the arguments
+   * @param name a list argument's name
+   * @return its entries, none when absent
+   * @throws MailFilterRefusedException when it is not a list
+   */
+  private static List<?> list(Map<String, Object> values, String name) {
+    Object value = values.get(name);
+    if (value != null && !(value instanceof List<?>)) {
+      throw new MailFilterRefusedException(McpToolUtils.toSnakeCase(name) + " is not a list.");
+    }
+    return value == null ? List.of() : (List<?>) value;
+  }
+
+  /**
+   * @param values the arguments
+   * @param name a list argument's name
+   * @return its entries as maps
+   * @throws MailFilterRefusedException when it is not a list of objects
+   */
+  private static List<Map<?, ?>> entries(Map<String, Object> values, String name) {
+    List<Map<?, ?>> entries = new ArrayList<>();
+    for (Object entry : list(values, name)) {
+      if (!(entry instanceof Map<?, ?> map)) {
+        throw new MailFilterRefusedException("Each entry of " + McpToolUtils.toSnakeCase(name) + " is an object.");
+      }
+      entries.add(map);
+    }
+    return entries;
+  }
+
+  /**
+   * @param value a value
+   * @return its text, stripped, or null when absent or blank
+   * @throws MailFilterRefusedException when it is a list or an object, or a number the
+   *           page that shows the card would round
+   */
+  private static String text(Object value) {
+    if (value instanceof Number number && !(isWhole(number) && Math.abs(number.longValue()) <= MAX_NUMBER)) {
+      throw new MailFilterRefusedException("The number " + number + " is given where a text is expected: send it in quotes.");
+    } else if (value instanceof String || value instanceof Number || value instanceof Boolean) {
+      String text = value.toString().strip();
+      return text.isEmpty() ? null : text;
+    } else if (value != null) {
+      throw new MailFilterRefusedException("A list or an object is given where a text is expected.");
+    }
+    return null;
+  }
+
+  /**
+   * @param number a number
+   * @return whether it was read as a whole number that fits a long
+   */
+  private static boolean isWhole(Number number) {
+    return number instanceof Integer || number instanceof Long;
+  }
+
+  /**
+   * @param values the arguments
+   * @param name a flag's name
+   * @return the flag, or null when absent
+   * @throws MailFilterRefusedException when it is neither true nor false: the card and the
+   *           call could read it differently
+   */
+  private static Boolean flag(Map<String, Object> values, String name) {
+    Object value = values.get(name);
+    if (value == null || value instanceof Boolean) {
+      return (Boolean) value;
+    }
+    Boolean flag = value instanceof String text ? parsed(text.strip()) : null;
+    if (flag == null && !(value instanceof String text && text.isBlank())) {
+      throw new MailFilterRefusedException(McpToolUtils.toSnakeCase(name) + " is neither true nor false.");
+    }
+    return flag;
+  }
+
+  /**
+   * @param text a flag's text
+   * @return the flag, or null when it is neither true nor false
+   */
+  private static Boolean parsed(String text) {
+    return "true".equalsIgnoreCase(text) ? Boolean.TRUE : "false".equalsIgnoreCase(text) ? Boolean.FALSE : null;
+  }
+
+}
