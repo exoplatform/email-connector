@@ -136,12 +136,11 @@ public final class HiddenCharacters {
    */
   private static String visible(String text) {
     return text == null ? null
-                        : Normalizer.normalize(text, Normalizer.Form.NFC)
-                                    .codePoints()
-                                    .filter(character -> !isHidden(character))
-                                    .map(character -> isSpace(character) ? ' ' : character)
-                                    .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                                    .toString()
+                        : Normalizer.normalize(text.codePoints()
+                                                   .filter(character -> !isHidden(character))
+                                                   .map(character -> isSpace(character) ? ' ' : character)
+                                                   .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append),
+                                               Normalizer.Form.NFC)
                                     .strip();
   }
 
@@ -204,14 +203,41 @@ public final class HiddenCharacters {
       boolean keycap = index + 1 < characters.length && characters[index + 1] == KEYCAP && Character.isEmoji(previous);
       return Character.isIdeographic(previous) || emojiStyle && (isPicture(previous) || keycap);
     }
-    if (character != ZERO_WIDTH_JOINER && character != ZERO_WIDTH_NON_JOINER || index == characters.length - 1) {
+    if (character != ZERO_WIDTH_JOINER && character != ZERO_WIDTH_NON_JOINER) {
+      return false;
+    } else if (character == ZERO_WIDTH_JOINER && isVirama(previous)) {
+      return true;
+    } else if (index == characters.length - 1) {
       return false;
     }
     int next = characters[index + 1];
     if (isSelector(previous) && index > 1) {
       previous = characters[index - 2];
     }
-    return isPicture(previous) && isPicture(next) || isShaped(previous) && isShaped(next);
+    return isPicture(previous) && isPicture(next) || isShaped(letterAt(characters, index - 1)) && isShaped(next);
+  }
+
+  /**
+   * @param characters a text
+   * @param index a place in it
+   * @return the letter there, or the one that carries the vowel mark there
+   */
+  private static int letterAt(int[] characters, int index) {
+    int place = index;
+    while (place > 0 && UnicodeScript.of(characters[place]) == UnicodeScript.INHERITED && !isHidden(characters[place])) {
+      place--;
+    }
+    return characters[place];
+  }
+
+  /**
+   * @param character a character
+   * @return whether it is the sign that ends an Indic letter without its vowel, which a
+   *         joiner may follow at the end of a word
+   */
+  private static boolean isVirama(int character) {
+    return Character.getType(character) == Character.NON_SPACING_MARK && isShaped(character)
+        && StringUtils.endsWith(Character.getName(character), "SIGN VIRAMA");
   }
 
   /**

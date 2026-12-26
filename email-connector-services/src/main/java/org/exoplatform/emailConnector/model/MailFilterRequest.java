@@ -101,7 +101,7 @@ public record MailFilterRequest(String filterId,
     name = HiddenCharacters.withoutOuterSpaces(name);
     conditions = conditions == null ? List.of() : conditions;
     actions = actions == null ? List.of() : actions;
-    assistantInstruction = StringUtils.stripToNull(assistantInstruction);
+    assistantInstruction = HiddenCharacters.withoutOuterSpaces(assistantInstruction);
     if (assistantInstruction != null) {
       // Blank lines, or spaces that wrap into some, could push its end out of the card's sight.
       assistantInstruction = LONG_SPACES.matcher(assistantInstruction).replaceAll(" ");

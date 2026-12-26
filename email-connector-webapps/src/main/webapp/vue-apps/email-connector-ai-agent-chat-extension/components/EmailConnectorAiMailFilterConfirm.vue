@@ -42,13 +42,14 @@
       </ul>
       <div class="mt-2">{{ $t('AiAgentChat.mailFilter.then') }}</div>
       <ul class="ps-4">
-        <li v-if="filter.assistant_instruction">
+        <li v-if="assisted">
           {{ $t('AiAgentChat.mailFilter.assistant') }}
           <div
+            v-if="filter.assistant_instruction"
             class="text-subtitle"
             style="white-space: pre-wrap; max-height: 160px; overflow: auto;"
             tabindex="0">{{ filter.assistant_instruction }}</div>
-          <div class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.outputs', {0: outputs}) }}</div>
+          <div v-if="outputs" class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.outputs', {0: outputs}) }}</div>
           <div v-if="filter.assistant_suggests_actions" class="text-subtitle">
             {{ $t('AiAgentChat.mailFilter.assistant.suggests') }}
           </div>
@@ -125,6 +126,10 @@ export default {
     },
     filter() {
       return this.card?.filter || {};
+    },
+    // An assistant is shown whatever it is asked: a blank text is left out of the card's data.
+    assisted() {
+      return !!this.filter.assistant_instruction || typeof this.filter.assistant_suggests_actions === 'boolean';
     },
     warns() {
       return this.action === 'create' || this.action === 'enable';

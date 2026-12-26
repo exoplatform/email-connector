@@ -41,6 +41,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -567,6 +569,15 @@ public class EmailFilterRequestServiceTest {
     assertRefused(asked, "don't show");
 
     assertRefused(creation("Bills", from("acme"), List.of(Map.of("type", "MOVE_TO_FOLDER", "folder", "acme"))), "several folders");
+    for (int spaces : new int[] { 3, 9 }) {
+      Map<String, Object> blank = creation("Bills", from("acme"), List.of());
+      blank.put("assistant_instruction", "\u00A0".repeat(spaces));
+      assertRefused(blank, "The filter does nothing");
+      blank.put("actions", star);
+      blank.put("assistant_suggests_actions", true);
+      assertRefused(blank, "need assistant_instruction");
+    }
+
     own.add(filter(12, "News\u200F"));
     assertRefused(creation("News", from("acme"), star), "already has a filter with this name");
     Map<String, Object> category = Map.of("type", "ADD_CATEGORY", "category", "Impor\u200Btant");
@@ -595,6 +606,24 @@ public class EmailFilterRequestServiceTest {
         service.card(MailFilterRequest.DELETE, USERNAME, change("exo:11", revision, sent, null));
       }
     }
+  }
+
+  /**
+   * An assistant asked nothing, as the mail settings can save one, is still in what the
+   * card reads: the card shows it.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anAssistantAskedNothingIsStillOnTheCard() throws Exception {
+    EmailFilter filter = filter(11, "Bills");
+    filter.setActions(List.of(new FilterAction(FilterAction.AGENT, null, null, null, "", List.of("NOTE"), null, null, false)));
+    own.add(filter);
+    String card = new ObjectMapper().writeValueAsString(service.list(USERNAME).filters().get(0));
+    assertTrue(card.contains("\"assistant_suggests_actions\":false"), card);
+    filter.setActions(List.of(action("STAR")));
+    card = new ObjectMapper().writeValueAsString(service.list(USERNAME).filters().get(0));
+    assertFalse(card.contains("assistant_"), card);
   }
 
   /**

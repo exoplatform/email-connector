@@ -38,7 +38,8 @@ class HiddenCharactersTest {
       assertTrue(HiddenCharacters.isIn("pay\u00E9" + character + "e"), Integer.toHexString(hidden));
       assertTrue(HiddenCharacters.readAlike("Invoice", character + "in" + character + "voice "), Integer.toHexString(hidden));
     }
-    for (String text : List.of(text(0x2764, 0xFE0F, 0xFE0F), text(0x1F469, 0x200D), text(0x1F469, 0x200D, 0x200D, 0x1F4BB),
+    for (String text : List.of(text(0x2764, 0xFE0F, 0xFE0F), text(0x1F469, 0x200D), text(0x1F469, 0x200D, 0x200D, 0x1F4BB), text('e', 0x0301, 0x200C, 0x062E),
+                               text(0x0D28, 0x0D4D, 0x200D, 0x200D), text(0x0D28, 0x0D4D, 0x200C), text(0x0301, 0x200D, 0x062E),
                                text(0x0645, 0x200C, 'a'), text('1', 0x200D, '2'), text('4', 0xFE0F), text('4', 0xFE0F, 'a'), text('4', 0xFE00, 0x20E3), text('4', 0xE0101),
                                text('*', 0xE01EF), text('a', 0xFE0F, 0x20E3), text(0x1F469, 0xFE00), text(0x1F469, 0x180B), text(0x1820, 0xFE0F), text(0x1F3F4, 0xE0067), text(0x845B, 0xE0100, 0xE0101))) {
       assertTrue(HiddenCharacters.isIn(text), text);
@@ -49,7 +50,8 @@ class HiddenCharactersTest {
   void whatBelongsToTheWritingIsKept() {
     for (String text : List.of("", "Factures pay\u00E9es", text(0x2764, 0xFE0F, 0x200D, 0x1F525), text(0x1F469, 0x200D, 0x1F4BB),
                                text(0x1F469, 0x1F3FD, 0x200D, 0x1F4BB), text('1', 0xFE0F, 0x20E3), text('#', 0xFE0F, 0x20E3), text(0x1820, 0x180B), text(0x845B, 0xE0100),
-                               text(0x0645, 0x06CC, 0x200C, 0x062E), text(0x0915, 0x094D, 0x200D, 0x0937), "Go " + ENGLAND,
+                               text(0x0645, 0x06CC, 0x200C, 0x062E), text(0x0915, 0x094D, 0x200D, 0x0937), text(0x0628, 0x0650, 0x200C, 0x062E),
+                               text(0x0D28, 0x0D4D, 0x200D), "Go " + ENGLAND,
                                "\u05D7\u05E9\u05D1\u05D5\u05DF", "\u0641\u0627\u062A\u0648\u0631\u0629")) {
       assertFalse(HiddenCharacters.isIn(text), text);
     }
@@ -64,6 +66,7 @@ class HiddenCharactersTest {
     assertTrue(HiddenCharacters.readAlike("\u3000Bills", "bills"));
     assertTrue(HiddenCharacters.readAlike("Factures\u00A0: r\u00E9union\u00A0", "Factures : re\u0301union"));
     assertTrue(HiddenCharacters.lookSame("Bi\u200Blls", "Bills"));
+    assertTrue(HiddenCharacters.lookSame("Cafe\u200B\u0301", "Caf\u00E9"));
     assertFalse(HiddenCharacters.lookSame("bills", "Bills"));
     assertEquals("a\u00A0b", HiddenCharacters.withoutOuterSpaces("\u00A0 \u3000a\u00A0b\u00A0\n"));
     assertEquals(null, HiddenCharacters.withoutOuterSpaces("\u00A0"));
