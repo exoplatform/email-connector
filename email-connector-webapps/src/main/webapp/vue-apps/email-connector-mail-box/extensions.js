@@ -199,8 +199,10 @@ document.addEventListener('open-email-forwarding', () => {
  * of the AI assistant's automation form uses it (EXO-98146) -- the drawer the Settings
  * row opens, mounted in this app, without opening the mailbox behind it.
  */
-document.addEventListener('open-email-filters', () => {
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {filters: true}));
+document.addEventListener('open-email-filters', event => {
+  // the filter to show in the list, when the sender names one (EXO-98420)
+  const highlight = event.detail?.highlight || null;
+  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {filters: true, highlight}));
 });
 
 /*

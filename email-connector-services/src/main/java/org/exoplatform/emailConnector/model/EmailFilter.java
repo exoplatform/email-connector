@@ -119,6 +119,13 @@ public class EmailFilter {
   private boolean                  provided;
 
   /**
+   * Whether this rule was applied to the mail already in the inbox, on the owner's
+   * request. Set by the service on the read of the owner's rules, never stored with the
+   * rule, never read from the form.
+   */
+  private boolean                  applied;
+
+  /**
    * Whether this rule runs an assistant.
    *
    * @return true when one of its actions is {@link FilterAction#AGENT}

@@ -1420,6 +1420,100 @@ public class EmailFilterServiceTest {
   }
 
   /**
+   * A rule run once on the cached inbox is read as applied, on each read of the rules,
+   * whether it matched a mail or none; another rule, and the same one before the run, are
+   * not.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRuleRunOnceIsReadAsApplied() throws Exception {
+    EmailFilter run = stored(rule("Run", EmailFilter.KIND_EXO, List.of(FROM_ACME), List.of(action(FilterAction.STAR))));
+    EmailFilter other = stored(rule("Other", EmailFilter.KIND_EXO, List.of(FROM_ACME), List.of(action(FilterAction.STAR))));
+    when(emailBoxService.getCachedInbox(USERNAME)).thenReturn(List.of());
+    assertFalse(read(run.getId()).isApplied());
+
+    service.applyOnce(USERNAME, null, run.getId(), false);
+
+    assertTrue(read(run.getId()).isApplied());
+    assertFalse(read(other.getId()).isApplied());
+
+    when(emailBoxService.getCachedInbox(USERNAME)).thenReturn(List.of(mail(1L, "a@acme.com", "One")));
+    assertEquals(1, service.applyOnce(USERNAME, null, other.getId(), false).matched());
+
+    assertTrue(read(other.getId()).isApplied());
+    assertTrue(service.readFilters(USERNAME).stream().allMatch(filter -> filter.isApplied() != filter.isProvided()));
+  }
+
+  /**
+   * A run that is refused, or that fails, records nothing: it is offered again.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRunThatDidNotHappenIsNotRecorded() throws Exception {
+    EmailFilter off = rule("Off", EmailFilter.KIND_EXO, List.of(FROM_ACME), List.of(action(FilterAction.STAR)));
+    off.setEnabled(false);
+    long offId = stored(off).getId();
+    long failedId = stored(rule("Failed", EmailFilter.KIND_EXO, List.of(FROM_ACME), List.of(action(FilterAction.STAR)))).getId();
+    when(emailBoxService.getCachedInbox(USERNAME)).thenThrow(new IllegalStateException("cache"));
+
+    assertThrows(IllegalArgumentException.class, () -> service.applyOnce(USERNAME, null, offId, false));
+    assertThrows(IllegalStateException.class, () -> service.applyOnce(USERNAME, null, failedId, false));
+
+    assertFalse(read(offId).isApplied());
+    assertFalse(read(failedId).isApplied());
+  }
+
+  /**
+   * The mails are handled when the run is recorded: a record that cannot be written does
+   * not fail the run.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRunWhoseRecordFailsStillAnswers() throws Exception {
+    EmailFilter run = stored(rule("Run", EmailFilter.KIND_EXO, List.of(FROM_ACME), List.of(action(FilterAction.STAR))));
+    when(emailBoxService.getCachedInbox(USERNAME)).thenReturn(List.of(mail(1L, "a@acme.com", "One")));
+    doThrow(new IllegalStateException("settings")).when(settingService)
+                                                  .set(any(Context.class),
+                                                       any(Scope.class),
+                                                       eq(EmailFilterService.APPLIED_KEY_PREFIX + run.getId()),
+                                                       any());
+
+    assertEquals(1, service.applyOnce(USERNAME, null, run.getId(), false).matched());
+  }
+
+  /**
+   * A deleted rule leaves no record of its run.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aDeletedRuleLeavesNoRecordOfItsRun() throws Exception {
+    EmailFilter run = stored(rule("Run", EmailFilter.KIND_EXO, List.of(FROM_ACME), List.of(action(FilterAction.STAR))));
+    when(emailBoxService.getCachedInbox(USERNAME)).thenReturn(List.of());
+    service.applyOnce(USERNAME, null, run.getId(), false);
+    String key = settingKey(Context.USER.id(USERNAME), EmailFilterService.SEED_SCOPE, EmailFilterService.APPLIED_KEY_PREFIX + run.getId());
+    assertTrue(settings.containsKey(key));
+
+    service.deleteFilter(USERNAME, null, run.getId(), false);
+
+    assertFalse(settings.containsKey(key));
+  }
+
+  /**
+   * One of the owner's rules, as the drawer reads it.
+   *
+   * @param id the rule
+   * @return the rule
+   * @throws Exception never
+   */
+  private EmailFilter read(Long id) throws Exception {
+    return service.getFilters(USERNAME, null).stream().filter(filter -> id.equals(filter.getId())).findFirst().orElseThrow();
+  }
+
+  /**
    * The owner's default categories: Important and Notification, by the ids the importer
    * gave them.
    */
@@ -1884,6 +1978,10 @@ public class EmailFilterServiceTest {
       return value == null ? null : SettingValue.create(value);
     });
     lenient().doAnswer(invocation -> {
+      settings.remove(settingKey(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
+      return null;
+    }).when(settingService).remove(any(Context.class), any(Scope.class), anyString());
+    lenient().doAnswer(invocation -> {
       SettingValue<?> value = invocation.getArgument(3);
       settings.put(settingKey(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)),
                    String.valueOf(value.getValue()));
@@ -2294,6 +2392,7 @@ public class EmailFilterServiceTest {
                            filter.getActiveSince(),
                            filter.getCreatedDate(),
                            filter.getUpdatedDate(),
-                           filter.isProvided());
+                           filter.isProvided(),
+                           filter.isApplied());
   }
 }
