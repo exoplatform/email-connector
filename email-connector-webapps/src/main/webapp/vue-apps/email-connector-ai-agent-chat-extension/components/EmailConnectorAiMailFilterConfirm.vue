@@ -31,7 +31,7 @@
     </div>
     <template v-else>
       <div>{{ $t(`AiAgentChat.mailFilter.question.${action}`) }}</div>
-      <div class="font-weight-bold" style="white-space: pre-wrap;">{{ filter.name }}</div>
+      <div style="white-space: pre-wrap;">{{ $t('AiAgentChat.mailFilter.name', {0: filter.name}) }}</div>
       <div class="mt-2">{{ $t(filter.match_all ? 'AiAgentChat.mailFilter.when.all' : 'AiAgentChat.mailFilter.when.any') }}</div>
       <ul class="ps-4">
         <li
@@ -84,8 +84,17 @@
       <div v-if="previewLabel" class="mt-2">
         <span class="text-subtitle">{{ previewLabel }}</span>
       </div>
-      <div v-if="card.agreementAsked" class="mt-2">
-        {{ $t('AiAgentChat.mailFilter.agreement') }}
+      <div v-if="action === 'delete'" class="mt-2">
+        {{ $t('AiAgentChat.mailFilter.deletedLeaves') }}
+      </div>
+      <div v-if="card.agreementAsked" class="mt-4">
+        <div
+          class="font-weight-bold"
+          role="heading"
+          aria-level="3">
+          {{ $t('AiAgentChat.mailFilter.agreement.title') }}
+        </div>
+        <div>{{ $t('AiAgentChat.mailFilter.agreement') }}</div>
       </div>
       <div
         v-if="changed"
@@ -163,8 +172,11 @@ export default {
       } else if (preview.notPreviewable?.length) {
         return this.$t('AiAgentChat.mailFilter.preview.notPreviewable');
       }
-      return this.$t(preview.approximate ? 'AiAgentChat.mailFilter.preview.approximate' : 'AiAgentChat.mailFilter.preview.exact',
-        {0: preview.total, 1: preview.scanned});
+      if (!preview.total) {
+        return this.$t('AiAgentChat.mailFilter.preview.none');
+      }
+      const label = `AiAgentChat.mailFilter.preview.${preview.approximate ? 'approximate' : 'exact'}`;
+      return this.$t(preview.scanned === 1 ? `${label}.one` : label, {0: preview.total, 1: preview.scanned});
     },
   },
   created() {
@@ -200,8 +212,8 @@ export default {
     },
     /**
      * Whether approving still does what the card shows: reads it again, and shows the
-     * new state instead of confirming when it changed. The agreement the card asks for is
-     * recorded then, and only then: the assistant's call never gives it.
+     * new state instead of confirming when it changed. Only reads: the user may still
+     * cancel meanwhile.
      *
      * @returns {Promise<boolean>} true when the call may be confirmed
      */
@@ -216,16 +228,26 @@ export default {
         && (shown.agreementAsked || !card.agreementAsked);
       this.show(card);
       this.changed = !same;
-      if (same && card.agreementAsked) {
-        try {
-          await agreeToMailFilter(this.toolName, this.toolExecution?.toolInput || {});
-        } catch (error) {
-          this.outdated = !!error?.outdated;
-          this.show(null);
-          return false;
-        }
-      }
       return same;
+    },
+    /**
+     * Records the agreement the card asks for, once the user's Confirm can't be taken back
+     * by a Cancel. The assistant's call never gives it: without it, the call is refused.
+     *
+     * @returns {Promise<boolean>} true when the call may be confirmed
+     */
+    async beforeConfirm() {
+      if (!this.card?.agreementAsked) {
+        return !!this.card;
+      }
+      try {
+        await agreeToMailFilter(this.toolName, this.toolExecution?.toolInput || {});
+        return true;
+      } catch (error) {
+        this.outdated = !!error?.outdated;
+        this.show(null);
+        return false;
+      }
     },
     /**
      * @param {object} card a card's data
