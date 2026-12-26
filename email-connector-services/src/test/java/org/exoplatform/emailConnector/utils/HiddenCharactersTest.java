@@ -72,6 +72,7 @@ class HiddenCharactersTest {
     assertEquals(null, HiddenCharacters.withoutOuterSpaces("\u00A0"));
     assertEquals(null, HiddenCharacters.withoutOuterSpaces("\u0001"));
     assertEquals("Facture : 12\n", HiddenCharacters.withOrdinarySpaces("Facture\u00A0:\u202F12\n"));
+    assertEquals("\u682A\u5F0F\u3000\u5C71\u7530", HiddenCharacters.withOrdinarySpaces("\u682A\u5F0F\u3000\u5C71\u7530"));
     assertEquals(null, HiddenCharacters.withOrdinarySpaces(null));
     assertEquals(null, HiddenCharacters.withoutOuterSpaces(null));
     assertEquals(7, ENGLAND.codePointCount(0, ENGLAND.length()));

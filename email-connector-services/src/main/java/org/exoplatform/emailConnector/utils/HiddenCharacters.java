@@ -45,6 +45,9 @@ public final class HiddenCharacters {
                                                                          0x3164,
                                                                          0xFFA0);
 
+  /** The spaces that look like the ordinary one but keep a line together. */
+  private static final Set<Integer>       NON_BREAKING_SPACES   = Set.of(0x00A0, 0x2007, 0x202F);
+
   /** The scripts whose letters a joiner never shapes. */
   private static final Set<UnicodeScript> UNJOINED              = Set.of(UnicodeScript.LATIN,
                                                                          UnicodeScript.GREEK,
@@ -123,12 +126,13 @@ public final class HiddenCharacters {
 
   /**
    * @param text a text, or null
-   * @return it with ordinary spaces in place of those that look the same
+   * @return it with ordinary spaces in place of the non-breaking ones; any other space,
+   *         such as the full-width one of Japanese, is another character to its reader
    */
   public static String withOrdinarySpaces(String text) {
     return text == null ? null
                         : text.codePoints()
-                              .map(character -> Character.getType(character) == Character.SPACE_SEPARATOR ? ' ' : character)
+                              .map(character -> NON_BREAKING_SPACES.contains(character) ? ' ' : character)
                               .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
                               .toString();
   }
