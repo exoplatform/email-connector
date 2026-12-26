@@ -221,6 +221,13 @@ public class EmailSearchCriteriaTermTest {
     assertEquals("emailConnector.search.criteriaRequired",
                  assertThrows(IllegalArgumentException.class,
                               () -> EmailBoxService.validateSearchCriteria(new EmailSearchCriteria())).getMessage());
+    EmailSearchCriteria newest = new EmailSearchCriteria();
+    newest.setNewestWithoutCriterion(true);
+    assertDoesNotThrow(() -> EmailBoxService.validateSearchCriteria(newest), "EXO-98432 -- the newest messages, when the caller asks for them");
+    newest.setSinceDays(-1);
+    assertEquals("emailConnector.search.invalidSinceDays",
+                 assertThrows(IllegalArgumentException.class, () -> EmailBoxService.validateSearchCriteria(newest)).getMessage(),
+                 "a wrong criterion is refused all the same");
     EmailSearchCriteria attachmentsAlone = new EmailSearchCriteria();
     attachmentsAlone.setAttachmentsOnly(true);
     assertDoesNotThrow(() -> EmailBoxService.validateSearchCriteria(attachmentsAlone), "one criterion is enough");

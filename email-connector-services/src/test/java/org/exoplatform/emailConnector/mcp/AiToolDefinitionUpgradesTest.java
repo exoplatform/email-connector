@@ -49,7 +49,7 @@ class AiToolDefinitionUpgradesTest {
   private static final JsonMapper          MAPPER                    = JsonMapper.builder().build();
 
   /** How many earlier definitions of each changed tool the history of every ref holds. */
-  private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 10, "get_unread_count", 2);
+  private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 10, "get_unread_count", 2, "search_emails", 22);
 
   /**
    * The definition of list_emails feature/rtd shipped before its page was
@@ -72,6 +72,13 @@ class AiToolDefinitionUpgradesTest {
    */
   private static final String               UNREAD_COUNT_BEFORE_95694 =
                                                                       "055819ce05e03837bfb2faee74d9b59f06e58b3e985d4891b17c470dba2f7524";
+
+  /**
+   * The definition of search_emails feature/rtd shipped before it said what a
+   * search with no criterion returns (EXO-98432), the one its instances stored.
+   */
+  private static final String               SEARCH_EMAILS_BEFORE_98432 =
+                                                                       "55e4f0c589f08654540e1fbd271d8bb70634396b913781e81f1f13bc5fbf04e5";
 
   /**
    * Each changed tool lists every earlier definition, the one feature/rtd
@@ -97,6 +104,22 @@ class AiToolDefinitionUpgradesTest {
     assertTrue(replaced.get("list_emails").contains(LIST_EMAILS_BEFORE_94363));
     assertTrue(replaced.get("list_emails").contains(LIST_EMAILS_BEFORE_95694));
     assertTrue(replaced.get("get_unread_count").contains(UNREAD_COUNT_BEFORE_95694));
+    assertTrue(replaced.get("search_emails").contains(SEARCH_EMAILS_BEFORE_98432));
+  }
+
+  /**
+   * search_emails asks for a criterion, sends a request for the latest emails to
+   * list_emails, and says that without a criterion its emails match nothing
+   * (EXO-98432). Mutant: any of the three dropped.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theSearchDefinitionSendsTheLatestEmailsToTheList() throws Exception {
+    String search = definitions().get("search_emails").path("description").asString();
+    assertTrue(search.contains("Give at least one criterion; all given criteria must match."), search);
+    assertTrue(search.contains("For the user's latest emails with nothing to search for, use list_emails"), search);
+    assertTrue(search.contains("returns the folder's newest emails, which match nothing, with total_matches counting the whole folder and a 'notice' saying so"), search);
   }
 
   /**

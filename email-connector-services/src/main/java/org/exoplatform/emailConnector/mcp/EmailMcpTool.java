@@ -266,13 +266,20 @@ public class EmailMcpTool implements McpToolPlugin {
    * can act on, since it is the one that has to correct the call.
    */
   private static final Map<String, String> SEARCH_MESSAGES   =
-                                                            Map.of("emailConnector.search.criteriaRequired",
-                                                                   "Give at least one of query, from, words, unread, sinceDays, since_date, until_date or message_id: "
-                                                                       + "an empty search would return the whole folder.",
-                                                                   "emailConnector.folder.notBrowsable",
+                                                            Map.of("emailConnector.folder.notBrowsable",
                                                                    "folder must be one of INBOX, SENT or ARCHIVE.",
                                                                    "emailConnector.search.invalidDateRange",
                                                                    "until_date must be the same day as since_date or a later one.");
+
+  /**
+   * What the answer of a search that nothing narrows says (EXO-98432): an argument
+   * the tool does not declare is dropped before it is called, so the model that sent one
+   * learns here that nothing was searched for.
+   */
+  static final String                   NO_CRITERION_NOTICE  =
+                                                            "No criterion narrowing the search was received, so nothing was searched for: these are only the newest emails of the folder, "
+                                                                + "and total_matches is how many emails it holds (its synced copy, in a shared mailbox). Do not present them as emails matching what the user asked to find. "
+                                                                + "To find something, call search_emails again with query, from, words, unread, sinceDays, since_date, until_date or message_id.";
 
   /**
    * The {@code identity} word for the user's own name (EXO-90585): the default, and what
@@ -614,6 +621,10 @@ public class EmailMcpTool implements McpToolPlugin {
    * come back with the total the server found, so the caller can tell how much of the
    * answer it is holding.
    * <p>
+   * With no criterion that narrows the search, a blank one counting as none, the newest messages of the
+   * folder come back with how many it holds, and the answer says that nothing was
+   * searched for (EXO-98432).
+   * <p>
    * A hit chains into the other tools by its email_id, which it carries whenever the
    * message is in the local copy, whatever its folder. An IMAP UID is unique only within
    * its own folder, so a hit hands out its mail_remote_id only for the user's own INBOX
@@ -671,6 +682,9 @@ public class EmailMcpTool implements McpToolPlugin {
       // substring search would match against a whole folder.
       throw new IllegalArgumentException("message_id must be the message_id a draft tool returned, such as <abc@example.com>; "
           + "it is never an email_id or a draft_id.");
+    }
+    if (!criteria.hasCriterion()) {
+      criteria.setNewestWithoutCriterion(true);
     }
     // A draft's message_id names a mail the user sent: SENT unless the caller says otherwise.
     String searchedFolder = StringUtils.isBlank(folder) && criteria.getMessageId() != null ? MailFolder.SENT : folder;
@@ -736,7 +750,7 @@ public class EmailMcpTool implements McpToolPlugin {
                                                                                   toolValueOf(result.getMessageKind()),
                                                                                   result.getBouncedRecipients()))
                                            .toList();
-      return new EmailSearchResultsModel(page.getTotalMatches(), hits);
+      return new EmailSearchResultsModel(criteria.hasCriterion() ? null : NO_CRITERION_NOTICE, page.getTotalMatches(), hits);
     } catch (IllegalArgumentException e) {
       // The service answers with a message code, which is the right currency for
       // the REST layer and useless to a model. Say the same thing in words it can
