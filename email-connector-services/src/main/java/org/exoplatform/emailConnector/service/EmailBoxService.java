@@ -14932,9 +14932,10 @@ public class EmailBoxService {
 
   /**
    * The messages of an open folder that carry the given Message-ID, exactly: an IMAP
-   * search on the keys of {@link #messageIdSearchKeys}, then every hit's raw header
-   * compared with {@link #sameMessageId}. The server's search only narrows; this filter
-   * decides, because a {@code HEADER} search is a substring match on most servers
+   * search on the keys of {@link #messageIdSearchKeys}, then every hit's raw header,
+   * read in one batched FETCH, compared with {@link #sameMessageId}. The server's
+   * search only narrows; this filter decides, because a {@code HEADER} search is a
+   * substring match on most servers
    * (Dovecot answers {@code a@host} with a message carrying {@code xa@host.org}) and a
    * part of an identifier is not an identity. A blank id searches nothing, since a
    * blank {@code HEADER} search would answer the whole folder.
@@ -14949,15 +14950,36 @@ public class EmailBoxService {
     if (term == null) {
       return List.of();
     }
-    return exactMessageIdMatches(folder.search(term), messageId);
+    Message[] hits = folder.search(term);
+    fetchMessageIds(folder, hits);
+    return exactMessageIdMatches(hits, messageId);
+  }
+
+  /**
+   * Reads the {@code Message-ID} header of every given message in one batched FETCH, so
+   * that {@link #exactMessageIdMatches} then reads each one from memory. A short id
+   * matches many messages on a server whose search is a substring match: never one
+   * round-trip per hit. A header already read on the same open folder is not asked again.
+   *
+   * @param folder the OPEN folder the messages belong to
+   * @param messages the messages, may be null or empty: nothing is asked then
+   * @throws MessagingException if the headers cannot be read
+   */
+  private static void fetchMessageIds(Folder folder, Message[] messages) throws MessagingException {
+    if (messages == null || messages.length == 0) {
+      return;
+    }
+    FetchProfile profile = new FetchProfile();
+    profile.add(HEADER_MESSAGE_ID);
+    folder.fetch(messages, profile);
   }
 
   /**
    * The messages of a server search that carry the given Message-ID exactly, each hit's
    * raw header compared with {@link #sameMessageId}: what decides after a {@code HEADER
    * Message-ID} search, which is a substring match on most servers. A hit whose header
-   * was not fetched with the search's batch costs one round-trip to read it: a caller
-   * whose id may over-match fetches it for every hit first.
+   * was not fetched with the search's batch costs one round-trip to read it: the
+   * callers fetch it for every hit first ({@link #fetchMessageIds}).
    *
    * @param hits the messages the server's search returned, may be null
    * @param messageId the Message-ID to keep
@@ -17033,11 +17055,7 @@ public class EmailBoxService {
       }
       if (found != null && found.length > 0 && StringUtils.isNotBlank(criteria.getMessageId())) {
         // The server's HEADER search is a substring match: only the exact id is this mail.
-        // The id comes from the caller and may match many messages, so every hit's header
-        // is read in one batched FETCH, never one round-trip per hit.
-        FetchProfile messageIdProfile = new FetchProfile();
-        messageIdProfile.add(HEADER_MESSAGE_ID);
-        remoteFolder.fetch(found, messageIdProfile);
+        fetchMessageIds(remoteFolder, found);
         found = exactMessageIdMatches(found, criteria.getMessageId()).toArray(new Message[0]);
       }
       if (found == null || found.length == 0) {

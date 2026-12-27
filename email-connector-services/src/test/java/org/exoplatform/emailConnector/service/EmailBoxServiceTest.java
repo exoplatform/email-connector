@@ -1917,6 +1917,47 @@ public class EmailBoxServiceTest {
     verify(folder, times(1)).search(any());
   }
 
+  /**
+   * A short id matches many messages on a substring server: the Message-ID of every hit is
+   * asked in ONE batched FETCH, before the first header is read -- reading an unfetched
+   * header is one round-trip per hit.
+   *
+   * @throws Exception when the mocked folder misbehaves
+   */
+  @Test
+  void aMessageIdLookupReadsTheHeaderOfEveryHitInOneFetch() throws Exception {
+    Folder folder = mock(Folder.class);
+    Message[] hits = { aMessageCarrying("<xa.1@host.org>"), aMessageCarrying("<a.1@host>"), aMessageCarrying("<ba.1@host>") };
+    when(folder.search(any(SearchTerm.class))).thenReturn(hits);
+
+    assertEquals(List.of(hits[1]), EmailBoxService.searchByMessageId(folder, "<a.1@host>"));
+
+    ArgumentCaptor<FetchProfile> profile = ArgumentCaptor.forClass(FetchProfile.class);
+    InOrder order = inOrder(folder, hits[0], hits[1], hits[2]);
+    order.verify(folder).fetch(eq(hits), profile.capture());
+    for (Message hit : hits) {
+      order.verify(hit).getHeader("Message-ID");
+    }
+    verify(folder, times(1)).fetch(any(), any());
+    assertArrayEquals(new String[] { "Message-ID" }, profile.getValue().getHeaderNames());
+    assertEquals(0, profile.getValue().getItems().length);
+  }
+
+  /**
+   * No hit, or no answer: nothing is fetched, as a FETCH needs at least one message.
+   *
+   * @throws Exception when the mocked folder misbehaves
+   */
+  @Test
+  void aMessageIdLookupWithNoHitFetchesNothing() throws Exception {
+    Folder folder = mock(Folder.class);
+    when(folder.search(any(SearchTerm.class))).thenReturn(new Message[0]).thenReturn(null);
+
+    assertEquals(List.of(), EmailBoxService.searchByMessageId(folder, "<a.1@host>"));
+    assertEquals(List.of(), EmailBoxService.searchByMessageId(folder, "<a.1@host>"));
+    verify(folder, never()).fetch(any(), any());
+  }
+
   // ---------------------------------------------------------------------------------
   // Archive on a mailbox with no Archive folder (EXO-90574): created on first use, in
   // the user's own mailbox, once -- and the old refusal kept when the server says no.
