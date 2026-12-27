@@ -76,6 +76,8 @@ import org.exoplatform.emailConnector.service.rules.sieve.SieveRuleEngine;
 import org.exoplatform.emailConnector.storage.EmailFilterStorage;
 import org.exoplatform.emailConnector.constant.ServerRuleVocabularySource;
 import org.exoplatform.emailConnector.model.ServerRuleElementSupport;
+import org.exoplatform.emailConnector.model.ServerRulesSettings;
+import org.exoplatform.emailConnector.model.ServerRulesState;
 import org.exoplatform.services.listener.ListenerService;
 
 /**
@@ -237,6 +239,38 @@ public class EmailFilterRoutingTest {
     assertEquals(List.of(FROM_ACME), rule.getValue().conditions());
     assertEquals(List.of(FilterAction.STAR), rule.getValue().actions().stream().map(ServerRule.Action::type).toList());
     assertTrue(filters.isEmpty(), "eXo keeps no copy of a server rule");
+  }
+
+  /**
+   * A filter created on the server is answered with the reference of the rule the server
+   * appended, not of an older one of the same name; with none when the last rule is not
+   * the one created.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aNewServerFilterIsAnsweredWithItsReference() throws Exception {
+    EmailFilter input = filter(List.of(FROM_ACME), action(FilterAction.STAR));
+    ServerRule rule = EmailFilterService.serverRuleOf(input);
+    ServerRule other = new ServerRule("9", "Another rule", true, true, rule.conditions(), rule.actions(), false);
+    when(emailServerRuleService.saveRule(eq(USERNAME), isNull(), isNull(), any(), anyBoolean(), anyBoolean()))
+                                                                                                             .thenReturn(written(rule.withRef("3"),
+                                                                                                                                 rule.withRef("7")))
+                                                                                                             .thenReturn(written(rule.withRef("3"),
+                                                                                                                                 other));
+
+    assertEquals("7", service.saveRouted(USERNAME, null, input, null, null, true, false).getServerRuleRef());
+    assertNull(service.saveRouted(USERNAME, null, input, null, null, true, false).getServerRuleRef());
+  }
+
+  /**
+   * The server group after a write.
+   *
+   * @param rules the rules the server holds, in order
+   * @return the group
+   */
+  private static ServerRulesSettings written(ServerRule... rules) {
+    return new ServerRulesSettings(null, "sieve", List.of(rules), ServerRulesState.OWN, null, true);
   }
 
   /**
@@ -843,6 +877,7 @@ public class EmailFilterRoutingTest {
                            filter.getActiveSince(),
                            filter.getCreatedDate(),
                            filter.getUpdatedDate(),
-                           filter.isProvided());
+                           filter.isProvided(),
+                           filter.isApplied());
   }
 }

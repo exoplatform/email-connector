@@ -68,6 +68,7 @@ import org.exoplatform.emailConnector.model.HopRef;
 import org.exoplatform.emailConnector.model.MailFolder;
 import org.exoplatform.emailConnector.model.ServerRule;
 import org.exoplatform.emailConnector.model.ServerRuleCapabilities;
+import org.exoplatform.emailConnector.model.ServerRulesSettings;
 import org.exoplatform.emailConnector.model.UserEmailSetting;
 import org.exoplatform.emailConnector.notification.plugin.EmailFilterNotificationPlugin;
 import org.exoplatform.emailConnector.plugin.EmailFilterAgentHandler;
@@ -191,7 +192,7 @@ public class EmailFilterService {
   /** The deployment's switch for the seeded "Important mail" rule, on by default. */
   public static final String          SEED_IMPORTANT_PROPERTY    = "exo.emailConnector.filters.seed.important";
 
-  /** The per-owner settings scope of the seeds' markers. */
+  /** The per-owner settings scope of the seeds' and the applied rules' markers. */
   public static final Scope           SEED_SCOPE                 = Scope.APPLICATION.id("EMAIL_FILTERS");
 
   /** The marker of the "Important mail" seed: set once the owner got, or forwent, their copy. */
@@ -208,6 +209,12 @@ public class EmailFilterService {
    * the seed was forgone, or its copy was gone before its id was recorded.
    */
   public static final String          SEED_IMPORTANT_NONE        = "none";
+
+  /**
+   * The start of the key, in {@link #SEED_SCOPE}, of the marker an owner's rule gets once
+   * it was applied to the mail already in the inbox; the rule's id ends it.
+   */
+  public static final String          APPLIED_KEY_PREFIX         = "applied.";
 
   /** The bundle the seeded rule's name is read from, in the owner's language. */
   public static final String          SEED_BUNDLE                = "locale.portlet.emailConnector.emailConnectorUserSetting";
@@ -436,7 +443,8 @@ public class EmailFilterService {
   /**
    * The caller's eXo rules, in the order they run. The first read seeds the "Important
    * mail" rule ({@link #ensureImportantFilter}), so the drawer never opens empty; that
-   * rule is marked as provided, and cannot be deleted.
+   * rule is marked as provided, and cannot be deleted. A rule already applied to the mail
+   * in the inbox is marked as applied.
    *
    * @param username the caller, from the request's session
    * @param delegationId the share the request was made from; any value is refused
@@ -448,7 +456,7 @@ public class EmailFilterService {
   public List<EmailFilter> getFilters(String username, Long delegationId) throws ObjectNotFoundException, IllegalAccessException {
     checkOwnMailbox(username, delegationId);
     seedImportantFilter(username);
-    return withProvided(username, emailFilterStorage.getFilters(username));
+    return withMarkers(username, emailFilterStorage.getFilters(username));
   }
 
   /**
@@ -463,7 +471,7 @@ public class EmailFilterService {
    */
   public List<EmailFilter> readFilters(String username) throws ObjectNotFoundException, IllegalAccessException {
     checkOwnMailbox(username, null);
-    return withProvided(username, emailFilterStorage.getFilters(username));
+    return withMarkers(username, emailFilterStorage.getFilters(username));
   }
 
   /**
@@ -723,16 +731,62 @@ public class EmailFilterService {
   }
 
   /**
-   * Marks, among the owner's rules, the "Important mail" one the product provides.
+   * Marks, among the owner's rules, the "Important mail" one the product provides, and
+   * those already applied to the mail in the inbox.
    *
    * @param username the owner
    * @param filters the owner's rules
    * @return the rules, marked
    */
-  private List<EmailFilter> withProvided(String username, List<EmailFilter> filters) {
+  private List<EmailFilter> withMarkers(String username, List<EmailFilter> filters) {
     Long providedId = providedFilterId(username, filters);
-    filters.forEach(filter -> filter.setProvided(providedId != null && providedId.equals(filter.getId())));
+    filters.forEach(filter -> {
+      filter.setProvided(providedId != null && providedId.equals(filter.getId()));
+      filter.setApplied(isApplied(username, filter.getId()));
+    });
     return filters;
+  }
+
+  /**
+   * Whether one of the owner's rules was applied to the mail already in the inbox.
+   *
+   * @param username the owner
+   * @param id the rule
+   * @return true when its marker is set
+   */
+  private boolean isApplied(String username, long id) {
+    SettingValue<?> value = settingService.get(Context.USER.id(username), SEED_SCOPE, APPLIED_KEY_PREFIX + id);
+    return value != null && value.getValue() != null;
+  }
+
+  /**
+   * Records that one of the owner's rules was applied to the mail already in the inbox.
+   * The mail is handled by then: a marker that cannot be written is logged, never thrown.
+   *
+   * @param username the owner
+   * @param id the rule
+   */
+  private void markApplied(String username, long id) {
+    try {
+      settingService.set(Context.USER.id(username), SEED_SCOPE, APPLIED_KEY_PREFIX + id, SettingValue.create("true"));
+    } catch (RuntimeException e) {
+      LOG.warn("Mail filter {} of user {} was applied to the cached inbox, but that could not be recorded", id, username, e);
+    }
+  }
+
+  /**
+   * Forgets that a deleted rule was applied to the mail already in the inbox. The rule is
+   * gone by then: a marker that cannot be removed is logged, never thrown.
+   *
+   * @param username the owner
+   * @param id the rule
+   */
+  private void forgetApplied(String username, long id) {
+    try {
+      settingService.remove(Context.USER.id(username), SEED_SCOPE, APPLIED_KEY_PREFIX + id);
+    } catch (RuntimeException e) {
+      LOG.warn("The applied marker of the deleted mail filter {} of user {} could not be removed", id, username, e);
+    }
   }
 
   /**
@@ -1140,7 +1194,7 @@ public class EmailFilterService {
    * @param ref the server rule it replaces, or null for a new one
    * @param consent as for {@link #saveRouted}
    * @param republish as for {@link #saveRouted}
-   * @return the filter, kind {@link EmailFilter#KIND_SERVER}
+   * @return the filter, kind {@link EmailFilter#KIND_SERVER}, with its reference
    * @throws ObjectNotFoundException when the feature is off, or no such server rule
    * @throws IllegalAccessException when the caller may not use their connector
    * @throws ServerRuleUnavailableException when the server cannot be used
@@ -1156,8 +1210,24 @@ public class EmailFilterService {
                                                     ServerRuleUnavailableException,
                                                     ServerRuleConflictException,
                                                     ServerRuleUnsupportedException {
-    emailServerRuleService.saveRule(username, null, ref, serverRuleOf(input), republish, consent);
-    return serverFilter(input, ref);
+    ServerRule rule = serverRuleOf(input);
+    ServerRulesSettings written = emailServerRuleService.saveRule(username, null, ref, rule, republish, consent);
+    return serverFilter(input, ref == null ? createdRef(written, rule.name()) : ref);
+  }
+
+  /**
+   * The reference the mail server gave to the rule just created: an engine appends a new
+   * rule, so it is the last one of the rules read after the write. When the last one is
+   * not that rule, the reference is unknown rather than another rule's.
+   *
+   * @param written the rules after the write
+   * @param name the created rule's name
+   * @return its reference, or null when unknown
+   */
+  private static String createdRef(ServerRulesSettings written, String name) {
+    List<ServerRule> rules = written == null || written.getRules() == null ? List.of() : written.getRules();
+    ServerRule last = rules.isEmpty() ? null : rules.get(rules.size() - 1);
+    return last == null || last.isHop() || !StringUtils.equals(last.name(), name) ? null : last.ref();
   }
 
   /**
@@ -1410,7 +1480,7 @@ public class EmailFilterService {
       throw new IllegalArgumentException(INVALID_ORDER);
     }
     emailFilterStorage.reorder(username, orderedIds, now());
-    return withProvided(username, emailFilterStorage.getFilters(username));
+    return withMarkers(username, emailFilterStorage.getFilters(username));
   }
 
   /**
@@ -1503,7 +1573,8 @@ public class EmailFilterService {
   /**
    * Runs one of the caller's rules once over the mail eXo already keeps of their inbox,
    * as the owner: its post-actions on every match it has not handled yet, logged and
-   * undoable; its assistant only when asked, on the newest matches, within the caps.
+   * undoable; its assistant only when asked, on the newest matches, within the caps. The
+   * rule is then recorded as applied.
    *
    * @param username the caller, from the request's session
    * @param delegationId the share the request was made from; any value is refused
@@ -1541,6 +1612,7 @@ public class EmailFilterService {
       evaluate(run, List.of(filter), cachedMail(username, email, categoryKeys));
     }
     execute(run);
+    markApplied(username, id);
     LOG.info("Mail filter {} of user {} applied to the cached inbox: {} matched, {} queued", id, username, run.matched, run.queued.size());
     return new FilterApplyReport(window.size(), run.matched, run.alreadyHandled, run.queued.size(), run.notApplicable);
   }
@@ -3316,6 +3388,7 @@ public class EmailFilterService {
   private boolean deleteFilterRow(long id, String username) {
     boolean deleted = emailFilterStorage.delete(id, username);
     if (deleted) {
+      forgetApplied(username, id);
       tellProvider(provider -> provider.onFilterDeleted(username, id), "the deleted rule " + id, username);
     }
     return deleted;

@@ -42,7 +42,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     </v-alert>
     <!-- While eXo's filters are read, the drawer's own bar under its title says so. -->
     <v-list
-      v-if="(filters || !loading) && items.length"
+      v-if="listShown"
       class="pa-0"
       dense>
       <template v-for="item in items">
@@ -52,9 +52,16 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
              row wide, so the buttons never squeeze them. -->
         <v-list-item
           :key="item.key"
-          class="pa-0 align-start"
+          :class="item.key === highlighted ? 'email-filter-highlighted px-3' : 'px-0'"
+          :style="item.key === highlighted && highlightStyle"
+          :aria-current="item.key === highlighted ? 'true' : null"
+          class="py-0 align-start"
           dense>
-          <div class="d-flex flex-column flex-grow-1 py-1 text-start" style="min-width: 0">
+          <!-- The focus goes to the row's content: a list row darkens when it has it. -->
+          <div
+            :tabindex="item.key === highlighted ? -1 : null"
+            class="email-filter-content d-flex flex-column flex-grow-1 py-1 text-start"
+            style="min-width: 0">
             <div class="d-flex align-start">
               <!-- The 36px buttons centered on the name's first 16px line. -->
               <div class="flex-grow-1 me-2" style="min-width: 0; padding-top: 10px">
@@ -181,7 +188,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
-import { OPEN_FILTER_LOG_DRAWER_EVENT, filtersMessage, notifyFiltersUpdated, serverItem } from '../../../js/EmailConnectorFilters.js';
+import { OPEN_FILTER_LOG_DRAWER_EVENT, filtersMessage, moveFocus, notifyFiltersUpdated, serverItem } from '../../../js/EmailConnectorFilters.js';
 
 /** The refusal of a deployment that switched eXo's filters off. */
 const EXO_DISABLED = 'emailConnector.filters.disabled';
@@ -205,6 +212,16 @@ export default {
       type: Boolean,
       default: false,
     },
+    // The key of the filter the drawer was opened on: exo-<id> or server-<ref>.
+    highlighted: {
+      type: String,
+      default: null,
+    },
+    // Whether the drawer was opened on it with the keyboard: the focus shows its frame.
+    keyboard: {
+      type: Boolean,
+      default: false,
+    },
     // Whether the drawer is expanded: a filter's statistics then share one line.
     expanded: {
       type: Boolean,
@@ -221,6 +238,36 @@ export default {
     deleting: null,
   }),
   computed: {
+    /**
+     * Whether the filters are shown: not while eXo's are first read, even with the
+     * server's already there.
+     *
+     * @returns {Boolean} true with filters to show
+     */
+    listShown() {
+      return (!!this.filters || !this.loading) && this.items.length > 0;
+    },
+    /**
+     * Whether the filter the drawer was opened on is in the list, on screen.
+     *
+     * @returns {Boolean} true once its row is shown
+     */
+    highlightShown() {
+      return !!this.highlighted && this.listShown && this.items.some(item => item.key === this.highlighted);
+    },
+    /**
+     * The bar at the start of the filter the drawer was opened on, and its light
+     * background, both in the theme's color.
+     *
+     * @returns {Object} the style
+     */
+    highlightStyle() {
+      const color = 'var(--allPagesPrimaryColor, #578dc9)';
+      return {
+        backgroundColor: `color-mix(in srgb, ${color} 6%, transparent)`,
+        boxShadow: `inset ${this.$vuetify.rtl ? '-3px' : '3px'} 0 0 ${color}`,
+      };
+    },
     /**
      * The server's filters, in the server's order: its rules but the hops, which are the
      * server half of eXo's filters.
@@ -270,6 +317,24 @@ export default {
     },
   },
   watch: {
+    highlightShown: {
+      immediate: true,
+      /**
+       * Brings the filter the drawer was opened on into sight, and the focus on it.
+       *
+       * @param {Boolean} shown - whether it is in the list
+       * @returns {void}
+       */
+      handler(shown) {
+        if (shown) {
+          this.$nextTick(() => {
+            const row = this.$el?.querySelector?.('.email-filter-highlighted');
+            row?.scrollIntoView({ block: 'center' });
+            moveFocus(row?.querySelector('.email-filter-content'), this.keyboard);
+          });
+        }
+      },
+    },
     /**
      * Tells the drawer whether eXo's filters are being read, for its bar.
      *

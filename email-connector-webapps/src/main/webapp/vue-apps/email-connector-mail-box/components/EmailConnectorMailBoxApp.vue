@@ -127,8 +127,9 @@ export default {
           this.$root.$emit(OPEN_FORWARDING_DRAWER_EVENT);
         } else if (this.userEmailSetting.connected && event?.detail?.filters) {
           // The filters drawer alone, on its list, as the Settings row opens it: the
-          // mail icon of the AI assistant's automation form (EXO-98146).
-          this.$root.$emit(OPEN_FILTERS_DRAWER_EVENT);
+          // mail icon of the AI assistant's automation form (EXO-98146); or showing the
+          // filter the assistant created (EXO-98420).
+          this.$root.$emit(OPEN_FILTERS_DRAWER_EVENT, { highlight: event.detail.highlight });
         } else if (this.userEmailSetting.connected && event?.detail?.sharedWithMe) {
           // The sharing drawer alone, on "Shared with me", as the switcher's "Manage
           // shared mailboxes" opens it: a shared-mailbox invitation's click (EXO-90830).

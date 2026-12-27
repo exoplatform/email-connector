@@ -60,7 +60,27 @@ extensionRegistry.registerExtension('ai-agent', 'schedule-form-action', {
   labelKey: 'AiAgentChat.schedules.form.mailFilters',
   icon: 'fa-envelope',
   isEnabled: isMailboxConnected,
-  open: openFilters,
+  open: () => openFilters(),
+});
+
+/**
+ * « Open this filter », under the answer of a turn that created a mail filter: the
+ * filters open on it, and offer to apply it to the emails already in the Inbox
+ * (EXO-98420).
+ * Registered through the AI add-on's extension point, app 'ai-agent', type
+ * 'answer-action'; a filter the mail server gave no reference to has no link.
+ */
+extensionRegistry.registerExtension('ai-agent', 'answer-action', {
+  id: 'open-mail-filter',
+  rank: 10,
+  toolName: 'create_mail_filter',
+  icon: 'fa-envelope',
+  labelKey: 'AiAgentChat.mailFilter.open',
+  namedLabelKey: 'AiAgentChat.mailFilter.open.named',
+  titleOf: filter => filter.name,
+  isShown: filter => !!filter.filter_id,
+  // A pointer's click counts its presses in its detail; the keyboard's has 0.
+  open: (filter, event) => openFilters({ref: filter.filter_id, name: filter.name, keyboard: !event?.detail}),
 });
 
 /**
@@ -78,13 +98,14 @@ async function isMailboxConnected() {
  * Opens the user's email filters over the page: in the drawer already on it, the mail
  * settings' or the opened mailbox's, else in the mailbox's app, loaded for it.
  *
+ * @param {Object} [highlight] - the filter to show in the list, {ref, name, keyboard}
  * @returns {void}
  */
-function openFilters() {
-  const detail = {handled: false};
+function openFilters(highlight) {
+  const detail = {handled: false, highlight};
   document.dispatchEvent(new CustomEvent('email-connector-open-filters-drawer', {detail}));
   if (!detail.handled) {
     window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
-      document.dispatchEvent(new CustomEvent('open-email-filters')));
+      document.dispatchEvent(new CustomEvent('open-email-filters', {detail: {highlight}})));
   }
 }

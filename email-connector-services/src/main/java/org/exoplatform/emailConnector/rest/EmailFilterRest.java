@@ -410,7 +410,8 @@ public class EmailFilterRest {
       description = "The eXo group, in the order the rules run: kind EXO (conditions evaluated by eXo) or HOP (also runs at "
           + "delivery: the server sets tagKeyword on the mails it matches, under the server rule serverRuleRef = hop-<id>), "
           + "the counters, and lastError when the sync switched a rule off. provided marks the Important mail rule the product gives, "
-          + "which cannot be deleted nor moved to the mail server. Never reads the mail server: the server group "
+          + "which cannot be deleted nor moved to the mail server. applied marks a rule already run once over the mail in the inbox "
+          + "(POST /{id}/apply). Never reads the mail server: the server group "
           + "is GET /server. Own mailbox only.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "403", description = FORBIDDEN_DESCRIPTION),
@@ -485,7 +486,7 @@ public class EmailFilterRest {
           + "condition only eXo reads (BODY, SUBJECT_OR_BODY, HAS_ATTACHMENT), or no rules on the server. With ref (a server "
           + "filter) or id (an eXo filter), the filter it was is replaced, moving between the server and eXo server first: the "
           + "server never holds both, and a refusal changes nothing. Answers the eXo filter as stored, or for a server filter its "
-          + "kind and content, with its reference when it had one. Own mailbox only.")
+          + "kind and content, with its reference when it had one or, just created, when it is known. Own mailbox only.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Saved"),
       @ApiResponse(responseCode = "400", description = FILTER_BAD_REQUEST),
       @ApiResponse(responseCode = "403", description = FORBIDDEN_DESCRIPTION),

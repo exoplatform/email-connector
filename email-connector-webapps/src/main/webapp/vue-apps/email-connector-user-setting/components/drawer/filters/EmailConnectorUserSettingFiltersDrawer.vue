@@ -31,6 +31,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       ref="filtersDrawer"
       v-model="drawer"
       :loading="loading || saving || applying || listLoading"
+      :autofocus="autofocus"
       right
       allow-expand
       @expand-updated="expanded = $event">
@@ -53,47 +54,59 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <div class="pa-4">
           <template v-if="!editing">
             <!-- The one-off pass a filter eXo runs is offered once it is created: once,
-                 over the mail eXo keeps of the inbox, the assistant only when asked. -->
-            <v-alert
+                 over the mail eXo keeps of the inbox, the assistant only when asked. With a
+                 filter shown in the list, however far down, it stays in sight. -->
+            <div
               v-if="created"
-              type="info"
-              class="text-body-2 mb-4"
-              dense
-              text>
-              <div>{{ $t('UserSettings.emailConnector.filters.exo.apply.message') }}</div>
-              <!-- The info alert makes its content dark-themed (a white label) and the
-                   platform paints every input slot of a drawer white: the checkbox is
-                   forced light, on the alert's own background. -->
-              <v-checkbox
-                v-if="createdHasAgent"
-                v-model="applyWithAgent"
-                background-color="transparent"
-                class="mt-2"
-                light
+              :class="highlighted && 'position-sticky z-index-two white'"
+              class="filters-apply-question mb-4"
+              style="top: 0;">
+              <v-alert
+                type="info"
+                class="text-body-2 mb-0"
                 dense
-                hide-details>
-                <template #label>
-                  <span class="text-body-2 text-color">{{ $t('UserSettings.emailConnector.filters.exo.apply.withAgent') }}</span>
-                </template>
-              </v-checkbox>
-              <div class="d-flex justify-end mt-2">
-                <v-btn
-                  class="me-2"
-                  color="primary"
-                  text
-                  small
-                  @click="created = null">
-                  {{ $t('UserSettings.emailConnector.filters.exo.apply.later') }}
-                </v-btn>
-                <v-btn
-                  :loading="applying"
-                  class="btn btn-primary"
-                  small
-                  @click="applyCreated">
-                  {{ $t('UserSettings.emailConnector.filters.exo.apply.ok') }}
-                </v-btn>
-              </div>
-            </v-alert>
+                text>
+                <div>{{ $t('UserSettings.emailConnector.filters.exo.apply.message') }}</div>
+                <!-- The info alert makes its content dark-themed (a white label) and the
+                     platform paints every input slot of a drawer white: the checkbox is
+                     forced light, on the alert's own background. -->
+                <v-checkbox
+                  v-if="createdHasAgent"
+                  v-model="applyWithAgent"
+                  background-color="transparent"
+                  class="mt-2"
+                  light
+                  dense
+                  hide-details>
+                  <template #label>
+                    <span class="text-body-2 text-color">{{ $t('UserSettings.emailConnector.filters.exo.apply.withAgent') }}</span>
+                  </template>
+                </v-checkbox>
+                <div class="d-flex justify-end mt-2">
+                  <v-btn
+                    class="me-2"
+                    color="primary"
+                    text
+                    small
+                    @click="created = null">
+                    {{ $t('UserSettings.emailConnector.filters.exo.apply.later') }}
+                  </v-btn>
+                  <v-btn
+                    :loading="applying"
+                    class="btn btn-primary"
+                    small
+                    @click="applyCreated">
+                    {{ $t('UserSettings.emailConnector.filters.exo.apply.ok') }}
+                  </v-btn>
+                </div>
+              </v-alert>
+            </div>
+            <div
+              v-if="highlightMissing"
+              class="text-subtitle mb-4"
+              role="status">
+              {{ $t('UserSettings.emailConnector.filters.highlight.missing') }}
+            </div>
             <!-- While the server is read, the drawer's own bar under its title says so. -->
             <template v-if="!loading || group">
               <div
@@ -143,6 +156,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               :folders="folders"
               :server-filters="serverFilters"
               :expanded="expanded"
+              :highlighted="highlighted"
+              :keyboard="keyboard"
               @edit="edit"
               @changed="read"
               @loading="listLoading = $event"
@@ -209,7 +224,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
-import { CLOSE_FILTERS_DRAWER_EVENT, OPEN_FILTERS_DRAWER_DOCUMENT_EVENT, OPEN_FILTERS_DRAWER_EVENT, filtersMessage, holdsFilters, notifyFiltersUpdated } from '../../../js/EmailConnectorFilters.js';
+import { CLOSE_FILTERS_DRAWER_EVENT, OPEN_FILTERS_DRAWER_DOCUMENT_EVENT, OPEN_FILTERS_DRAWER_EVENT, filtersMessage, holdsFilters, moveFocus, notifyFiltersUpdated } from '../../../js/EmailConnectorFilters.js';
 import { buildFolderTree } from '../../../../email-connector-mail-box/js/EmailConnectorFolderTree.js';
 import { folderPath } from '../../../../email-connector-mail-box/js/EmailConnectorMailBoxService.js';
 
@@ -250,6 +265,16 @@ export default {
     // Whether the one-off pass also queues the assistant.
     applyWithAgent: false,
     applying: false,
+    // The key, in the list, of the filter the drawer was opened on, or null.
+    highlighted: null,
+    // Whether that filter is not in the list any more, or not as it was.
+    highlightMissing: false,
+    // Whether the drawer takes the focus once open: not when a filter to show will.
+    autofocus: true,
+    // Whether the drawer was opened with the keyboard.
+    keyboard: false,
+    // Counts the openings: what an earlier one was still reading changes nothing.
+    openings: 0,
   }),
   computed: {
     /**
@@ -386,10 +411,10 @@ export default {
     },
     /**
      * Opens the drawer from another app of the page, on the form of the rule it names
-     * when that rule is still one of the user's, else on the list; tells the sender it
-     * was opened.
+     * when that rule is still one of the user's, else on the list, showing the filter it
+     * asks to highlight; tells the sender it was opened.
      *
-     * @param {CustomEvent} event - its detail {filterId, handled}
+     * @param {CustomEvent} event - its detail {filterId, highlight, handled}
      * @returns {void}
      */
     openFromPage(event) {
@@ -398,7 +423,7 @@ export default {
         return;
       }
       event.detail.handled = true;
-      this.open();
+      this.open({ highlight: event.detail.highlight });
       const filterId = Number(event?.detail?.filterId);
       if (!filterId) {
         return;
@@ -416,9 +441,11 @@ export default {
     },
     /**
      * Opens the drawer on the list, read again, and the folders a filter may file into.
-     * With the rule a mail suggests, opens straight on its form.
+     * With the rule a mail suggests, opens straight on its form; with a filter to
+     * highlight, shows it in the list.
      *
-     * @param {Object} [options] - {prefill: {name, matchAll, conditions, subjectSuggestion}}
+     * @param {Object} [options] - {prefill: {name, matchAll, conditions, subjectSuggestion},
+     *   highlight: {ref, name, keyboard}}, keyboard true when the user came with it
      * @returns {void}
      */
     open(options) {
@@ -427,15 +454,23 @@ export default {
       this.listLoading = false;
       this.error = null;
       this.created = null;
+      this.highlighted = null;
+      this.highlightMissing = false;
+      this.keyboard = !!options?.highlight?.keyboard;
+      this.autofocus = !options?.highlight?.ref;
+      this.openings++;
       this.exoDisabled = false;
       this.drawer = true;
       this.listKey++;
       const prefill = options?.prefill || null;
-      this.read().then(() => {
+      const reading = this.read().then(() => {
         if (prefill) {
           this.edit(prefill);
         }
       });
+      if (options?.highlight?.ref) {
+        this.highlight(options.highlight, reading);
+      }
       this.$emailConnectorUserSettingService.getMailFolders(false)
         .then(list => {
           // A nested folder by its path (EXO-90839): two "2024" folders under two parents
@@ -449,6 +484,59 @@ export default {
             }));
         })
         .catch(() => this.folders = []);
+    },
+    /**
+     * Shows one filter in the list, as it is now, and offers to apply it to the mail
+     * already in the inbox when eXo runs it, it is switched on and it never was. An eXo
+     * filter is known by its id, whatever its name became. The mail server may give a
+     * deleted filter's reference to another one: a server filter must also have kept its
+     * name.
+     *
+     * @param {Object} target - {ref, name}, ref being exo:<id> or server:<ref>
+     * @param {Promise<void>} reading - the read of the server group under way
+     * @returns {Promise<void>} resolved once shown, or once it is known to be missing
+     */
+    highlight(target, reading) {
+      const opening = this.openings;
+      const [, origin, ref] = /^(exo|server):(.+)$/.exec(target.ref) || [];
+      const search = origin === 'exo'
+        ? this.$emailConnectorUserSettingService.getExoFilters()
+          .then(filters => (filters || []).find(filter => String(filter.id) === ref))
+        : reading.then(() => {
+          if (this.groupError) {
+            throw new Error(this.groupError);
+          }
+          return (this.group?.rules || []).find(rule => rule.ref === ref && rule.name === target.name);
+        });
+      return search
+        .then(filter => {
+          if (opening !== this.openings || !this.drawer || this.editing) {
+            return;
+          }
+          this.highlighted = filter ? `${origin}-${ref}` : null;
+          this.highlightMissing = !filter;
+          if (!filter) {
+            this.focusDrawer();
+          }
+          if (origin === 'exo' && filter?.enabled && !filter.applied) {
+            this.created = filter;
+            this.applyWithAgent = false;
+          }
+        })
+        .catch(() => {
+          // the drawer says what could not be read
+          if (opening === this.openings && this.drawer) {
+            this.focusDrawer();
+          }
+        });
+    },
+    /**
+     * Gives the focus to the drawer, which left it to a filter that is not shown.
+     *
+     * @returns {void}
+     */
+    focusDrawer() {
+      moveFocus(this.$refs.filtersDrawer?.$el, this.keyboard);
     },
     /**
      * Reads the server group; a deployment without server rules is no error.
@@ -469,13 +557,19 @@ export default {
         .finally(() => this.loading = false);
     },
     /**
-     * Shows the form of a filter of the list, or of a new one.
+     * Shows the form of a filter of the list, or of a new one. The question about the
+     * filter the drawer was opened on goes with its highlight, which says which one it is.
      *
      * @param {Object} item - the filter, a prefill, or null
      * @returns {void}
      */
     edit(item) {
       this.error = null;
+      if (this.highlighted) {
+        this.created = null;
+      }
+      this.highlighted = null;
+      this.highlightMissing = false;
       this.formValue = null;
       this.editing = { item };
       this.formKey++;

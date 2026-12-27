@@ -22,7 +22,9 @@ export const OPEN_FILTERS_DRAWER_EVENT = 'open-email-filters-drawer';
 
 /**
  * The document event another app of the page opens the filters drawer with, on one rule's
- * form when it names one: {filterId, handled}. The drawer sets handled, so the sender can
+ * form when it names one: {filterId, handled}, or on the list with one filter shown:
+ * {highlight: {ref, name}, handled}, ref as the assistant's tools name a filter,
+ * exo:<id> or server:<ref> (EXO-98420). The drawer sets handled, so the sender can
  * follow a link where no drawer is on the page (the AI standing approvals' mail filters
  * group, EXO-90956).
  */
@@ -286,6 +288,26 @@ export function isSupported(capabilities, element) {
  */
 export function holdsFilters(capabilities) {
   return [...SERVER_ACTIONS, 'TAG'].some(element => isSupported(capabilities, element));
+}
+
+/**
+ * Moves the focus to an element, for assistive technologies and the next Tab. A browser
+ * may show the focus frame when a script moves the focus: it is kept for a keyboard user
+ * only, and hidden, for any other, until the focus leaves.
+ *
+ * @param {HTMLElement} element - the element, focusable
+ * @param {boolean} keyboard - whether the user came with the keyboard
+ * @returns {void}
+ */
+export function moveFocus(element, keyboard) {
+  if (!element) {
+    return;
+  }
+  if (!keyboard) {
+    element.style.outline = 'none';
+    element.addEventListener('blur', () => element.style.outline = '', { once: true });
+  }
+  element.focus({ preventScroll: true });
 }
 
 /**
