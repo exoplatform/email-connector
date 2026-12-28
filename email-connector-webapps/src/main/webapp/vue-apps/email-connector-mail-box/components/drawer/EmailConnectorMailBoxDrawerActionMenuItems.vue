@@ -51,7 +51,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             <v-icon
               class="mx-auto"
               :class="folder.key === currentFolder && !categoryViewId ? 'primary--text' : (folder.attention ? 'warning--text' : 'icon-default-color')"
-              size="16">
+              size="20">
               {{ folder.icon }}
             </v-icon>
           </v-sheet>
@@ -109,7 +109,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             <v-icon
               class="mx-auto"
               :class="category.id === categoryViewId ? 'primary--text' : 'icon-default-color'"
-              size="16">
+              size="20">
               {{ category.icon || 'fa-tag' }}
             </v-icon>
           </v-sheet>
@@ -144,7 +144,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-sync-alt
         </v-icon>
       </v-sheet>
@@ -165,7 +165,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-check-square
         </v-icon>
       </v-sheet>
@@ -185,7 +185,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-download
         </v-icon>
       </v-sheet>
@@ -203,7 +203,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-upload
         </v-icon>
       </v-sheet>
@@ -234,7 +234,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-external-link-alt
         </v-icon>
       </v-sheet>

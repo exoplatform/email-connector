@@ -34,7 +34,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       v-if="contact.id"
       @click.stop="edit">
       <v-list-item-icon class="me-2 my-2">
-        <v-icon size="16">fas fa-edit</v-icon>
+        <v-icon size="20">fas fa-edit</v-icon>
       </v-list-item-icon>
       <v-list-item-title>
         {{ $t('emailConnector.contacts.detail.edit') }}
@@ -44,7 +44,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       v-if="contact.primaryEmail"
       @click.stop="composeTo">
       <v-list-item-icon class="me-2 my-2">
-        <v-icon size="16">fas fa-envelope</v-icon>
+        <v-icon size="20">fas fa-envelope</v-icon>
       </v-list-item-icon>
       <v-list-item-title>
         {{ $t('emailConnector.contacts.detail.composeTo') }}
@@ -56,7 +56,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     <template v-if="contact.id">
       <v-list-item @click.stop="sendByEmail">
         <v-list-item-icon class="me-2 my-2">
-          <v-icon size="16">fas fa-paper-plane</v-icon>
+          <v-icon size="20">fas fa-paper-plane</v-icon>
         </v-list-item-icon>
         <v-list-item-title>
           {{ $t('emailConnector.contacts.detail.sendByEmail') }}
@@ -66,7 +66,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         v-if="chatDeployed"
         @click.stop="sendByChat">
         <v-list-item-icon class="me-2 my-2">
-          <v-icon size="16">fas fa-comments</v-icon>
+          <v-icon size="20">fas fa-comments</v-icon>
         </v-list-item-icon>
         <v-list-item-title>
           {{ $t('emailConnector.contacts.detail.sendByChat') }}
@@ -81,7 +81,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :disabled="publishing"
         @click.stop="publishContact">
         <v-list-item-icon class="me-2 my-2">
-          <v-icon size="16">fas fa-address-book</v-icon>
+          <v-icon size="20">fas fa-address-book</v-icon>
         </v-list-item-icon>
         <v-list-item-title>
           {{ $t('emailConnector.contacts.detail.publish') }}
@@ -93,7 +93,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
            so the mode opens on an answer rather than on an empty checklist. -->
       <v-list-item @click.stop="startSelect">
         <v-list-item-icon class="me-2 my-2">
-          <v-icon size="16">fas fa-mouse-pointer</v-icon>
+          <v-icon size="20">fas fa-mouse-pointer</v-icon>
         </v-list-item-icon>
         <v-list-item-title>
           {{ $t('emailConnector.contacts.select.start') }}
@@ -103,7 +103,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :disabled="deleting"
         @click.stop="removeContact">
         <v-list-item-icon class="me-2 my-2">
-          <v-icon size="16" class="error--text">fas fa-trash</v-icon>
+          <v-icon size="20" class="error--text">fas fa-trash</v-icon>
         </v-list-item-icon>
         <v-list-item-title>
           {{ contactDeleteLabel(contact) }}

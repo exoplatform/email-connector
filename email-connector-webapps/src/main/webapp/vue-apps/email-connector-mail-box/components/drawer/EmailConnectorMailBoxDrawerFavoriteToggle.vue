@@ -65,8 +65,9 @@ export default {
       type: Number,
       default: 14,
     },
-    // The button's size in px, when it must not follow the icon's (EXO-97129): the open
-    // email's actions share one 36px button. Empty, the button is the icon's size + 10.
+    // The button's size in px, when it must not follow the icon's (EXO-97129, EXO-97122): the
+    // open email's actions and an email row's share one 36px button. Empty, the button is
+    // the icon's size + 10.
     fixedButtonSize: {
       type: Number,
       default: null,
@@ -92,7 +93,8 @@ export default {
     favoriteColorClass() {
       return this.favorite ? 'amber--text text--darken-1' : 'icon-default-color';
     },
-    // Keep the click target slightly larger than the glyph without inflating rows.
+    // Without a fixed size, a click target slightly larger than the glyph. A caller that
+    // asks for a fixed size keeps its own height (the email row's negative margins).
     buttonSize() {
       return this.fixedButtonSize || this.size + 10;
     },

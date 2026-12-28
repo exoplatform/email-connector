@@ -29,14 +29,14 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       :aria-label="$t('emailConnector.mailBox.list.drawer.detail.archive.label')"
       :tabindex="canArchive ? 0 : -1"
       class="pa-0"
-      width="26"
-      min-width="26"
-      height="26"
+      width="36"
+      min-width="36"
+      height="36"
       icon
       @click.stop.prevent="$emit('archive')"
       @keydown.enter.stop
       @keydown.space.stop>
-      <v-icon size="16" class="text-light-color">
+      <v-icon size="20" class="text-light-color">
         fa-archive
       </v-icon>
     </v-btn>
@@ -46,14 +46,14 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       :aria-label="$t('emailConnector.mailBox.list.drawer.detail.delete.label')"
       :tabindex="canDelete ? 0 : -1"
       class="pa-0"
-      width="26"
-      min-width="26"
-      height="26"
+      width="36"
+      min-width="36"
+      height="36"
       icon
       @click.stop.prevent="$emit('delete')"
       @keydown.enter.stop
       @keydown.space.stop>
-      <v-icon size="16" class="error--text">
+      <v-icon size="20" class="error--text">
         fa-trash
       </v-icon>
     </v-btn>

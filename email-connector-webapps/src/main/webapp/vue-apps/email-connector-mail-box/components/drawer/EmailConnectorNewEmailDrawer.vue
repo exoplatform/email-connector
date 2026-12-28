@@ -262,7 +262,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               icon
               v-bind="attrs"
               v-on="on">
-              <v-icon size="18" class="icon-default-color">fas fa-ellipsis-v</v-icon>
+              <v-icon size="20" class="icon-default-color">fas fa-ellipsis-v</v-icon>
             </v-btn>
           </template>
           <v-list
@@ -274,7 +274,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               class="px-2 read-receipt-toggle"
               @click="toggleReadReceipt">
               <v-list-item-icon class="me-2 my-auto">
-                <v-icon size="16" :class="readReceiptRequested ? 'primary--text' : 'icon-default-color'">
+                <v-icon size="20" :class="readReceiptRequested ? 'primary--text' : 'icon-default-color'">
                   {{ readReceiptRequested ? 'fas fa-check-square' : 'far fa-square' }}
                 </v-icon>
               </v-list-item-icon>

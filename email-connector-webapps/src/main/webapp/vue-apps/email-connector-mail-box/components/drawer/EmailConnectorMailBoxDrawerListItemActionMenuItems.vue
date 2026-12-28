@@ -25,7 +25,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-mouse-pointer
         </v-icon>
       </v-sheet>
@@ -53,7 +53,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           {{ threadRead ? 'fa-mail-bulk' : 'fa-envelope-open-text' }}
         </v-icon>
       </v-sheet>
@@ -76,7 +76,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           {{ threadFavorite ? 'fas fa-star' : 'far fa-star' }}
         </v-icon>
       </v-sheet>
@@ -109,7 +109,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="mx-auto"
-          size="16">
+          size="20">
           fa-archive
         </v-icon>
       </v-sheet>
@@ -132,7 +132,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="mx-auto"
-          size="16">
+          size="20">
           fa-ban
         </v-icon>
       </v-sheet>
@@ -153,7 +153,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="mx-auto"
-          size="16">
+          size="20">
           fa-folder-open
         </v-icon>
       </v-sheet>
@@ -182,7 +182,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-filter
         </v-icon>
       </v-sheet>
@@ -200,7 +200,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="error--text mx-auto"
-          size="16">
+          size="20">
           fa-trash
         </v-icon>
       </v-sheet>
@@ -222,7 +222,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="error--text mx-auto"
-          size="16">
+          size="20">
           fa-trash
         </v-icon>
       </v-sheet>
@@ -243,7 +243,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="mx-auto"
-          size="16">
+          size="20">
           fa-check-circle
         </v-icon>
       </v-sheet>
@@ -261,7 +261,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="error--text mx-auto"
-          size="16">
+          size="20">
           fa-trash
         </v-icon>
       </v-sheet>
@@ -282,7 +282,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="mx-auto"
-          size="16">
+          size="20">
           fa-trash-restore
         </v-icon>
       </v-sheet>
@@ -300,7 +300,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="error--text mx-auto"
-          size="16">
+          size="20">
           fa-trash
         </v-icon>
       </v-sheet>

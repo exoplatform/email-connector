@@ -87,12 +87,11 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             :title="$t('emailConnector.mailBox.scheduled.actions')"
             class="scheduled-email-menu"
             icon
-            small
             v-bind="attrs"
             v-on="on"
             @click.stop
             @keydown.stop>
-            <v-icon size="16" class="icon-default-color">fas fa-ellipsis-v</v-icon>
+            <v-icon size="20" class="icon-default-color">fas fa-ellipsis-v</v-icon>
           </v-btn>
         </template>
         <v-list dense>
@@ -103,7 +102,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             class="scheduled-email-action"
             @click="$emit('action', action.name, scheduled)">
             <v-list-item-icon class="me-2 my-auto">
-              <v-icon size="14" class="icon-default-color">{{ action.icon }}</v-icon>
+              <v-icon size="20" :class="action.iconClass">{{ action.icon }}</v-icon>
             </v-list-item-icon>
             <v-list-item-title>{{ action.label }}</v-list-item-title>
           </v-list-item>
@@ -220,11 +219,11 @@ export default {
         : this.$t(this.stateLine.key);
     },
     /**
-     * @returns {Array} the actions the mail's state offers, {name, icon, label}
+     * @returns {Array} the actions the mail's state offers, {name, icon, iconClass, label}
      */
     actions() {
       return this.$emailConnectorMailBoxService.scheduledActions(this.scheduled)
-        .map(name => ({ name, icon: SCHEDULED_ACTIONS[name].icon, label: this.$t(SCHEDULED_ACTIONS[name].label) }));
+        .map(name => ({ name, icon: SCHEDULED_ACTIONS[name].icon, iconClass: SCHEDULED_ACTIONS[name].iconClass || 'icon-default-color', label: this.$t(SCHEDULED_ACTIONS[name].label) }));
     },
   },
   methods: {
