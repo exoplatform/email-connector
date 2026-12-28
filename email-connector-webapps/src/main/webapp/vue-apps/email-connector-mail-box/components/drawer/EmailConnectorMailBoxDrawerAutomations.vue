@@ -231,7 +231,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             <div
               v-if="suggestedNothing(match)"
               class="text-caption text-sub-title mt-1">
-              {{ $t('emailConnector.mailBox.automations.proposal.none') }}
+              {{ $t('emailConnector.mailBox.automations.proposal.noProposal') }}
             </div>
             <!-- The match's footer, muted: the rule that matched, and Run again once the
                  assistant's run is over. -->
