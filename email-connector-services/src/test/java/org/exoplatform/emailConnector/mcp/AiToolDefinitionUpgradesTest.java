@@ -49,7 +49,8 @@ class AiToolDefinitionUpgradesTest {
   private static final JsonMapper          MAPPER                    = JsonMapper.builder().build();
 
   /** How many earlier definitions of each changed tool the history of every ref holds. */
-  private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 10, "get_unread_count", 2, "search_emails", 22);
+  private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 10, "get_unread_count", 2, "search_emails", 22,
+                                                                               "create_mail_filter", 2);
 
   /**
    * The definition of list_emails feature/rtd shipped before its page was
@@ -81,6 +82,14 @@ class AiToolDefinitionUpgradesTest {
                                                                        "55e4f0c589f08654540e1fbd271d8bb70634396b913781e81f1f13bc5fbf04e5";
 
   /**
+   * The definition of create_mail_filter feature/rtd shipped before it said the
+   * assistant proposes actions the user decides on (EXO-98504), the one its
+   * instances stored.
+   */
+  private static final String               MAIL_FILTER_BEFORE_98504 =
+                                                                     "832eba8c84548e7d87c0a5a197cd154b004e80fabc405e672b486e05ea0e1179";
+
+  /**
    * Each changed tool lists every earlier definition, the one feature/rtd
    * shipped included, and never the one it ships, which an instance keeps
    * anyway. Mutants: a digest removed, the shipped digest added, the entry
@@ -105,6 +114,7 @@ class AiToolDefinitionUpgradesTest {
     assertTrue(replaced.get("list_emails").contains(LIST_EMAILS_BEFORE_95694));
     assertTrue(replaced.get("get_unread_count").contains(UNREAD_COUNT_BEFORE_95694));
     assertTrue(replaced.get("search_emails").contains(SEARCH_EMAILS_BEFORE_98432));
+    assertTrue(replaced.get("create_mail_filter").contains(MAIL_FILTER_BEFORE_98504));
   }
 
   /**
