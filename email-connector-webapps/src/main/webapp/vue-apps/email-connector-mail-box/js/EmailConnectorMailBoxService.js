@@ -401,6 +401,10 @@ export function folderLabel(folder, translate) {
   if (folder.type === SHARED_FOLDER_TYPE) {
     return folder.role ? translate(`emailConnector.mailBox.list.drawer.folder.${folder.role.toLowerCase()}`) : (folder.displayName || '');
   }
+  // The view of what assistants propose keeps its key, SUGGESTIONS, and is named « Proposals ».
+  if (isSuggestionsView(folder.key)) {
+    return translate('emailConnector.mailBox.list.drawer.folder.proposals');
+  }
   return translate(`emailConnector.mailBox.list.drawer.folder.${(folder.key || 'INBOX').toLowerCase()}`);
 }
 
