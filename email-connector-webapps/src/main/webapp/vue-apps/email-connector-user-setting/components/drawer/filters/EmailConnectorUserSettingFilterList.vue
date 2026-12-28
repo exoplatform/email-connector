@@ -372,7 +372,7 @@ export default {
      * @returns {String} the localized line
      */
     suggestionLine(counts) {
-      return this.$t('UserSettings.emailConnector.filters.exo.suggestions', {
+      return this.$t('UserSettings.emailConnector.filters.exo.proposals', {
         0: counts.approved || 0,
         1: counts.rejected || 0,
         2: counts.expired || 0,

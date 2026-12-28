@@ -427,8 +427,8 @@ export default {
      */
     waitingSuggestionsLabel() {
       return this.waitingSuggestionCount === 1
-        ? this.$t('emailConnector.mailBox.list.drawer.waitingSuggestionsOne')
-        : this.$t('emailConnector.mailBox.list.drawer.waitingSuggestionsCount', { 0: this.waitingSuggestionCount });
+        ? this.$t('emailConnector.mailBox.list.drawer.proposalsToDecideOne')
+        : this.$t('emailConnector.mailBox.list.drawer.proposalsToDecideCount', { 0: this.waitingSuggestionCount });
     },
     /**
      * The icon the waiting suggestions show under: the Suggestions view's own, as the

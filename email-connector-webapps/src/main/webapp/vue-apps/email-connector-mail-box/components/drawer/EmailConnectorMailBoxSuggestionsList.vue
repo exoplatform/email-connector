@@ -31,7 +31,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
   <div class="suggestions-email-list">
     <div
       v-if="emails.length"
-      :aria-label="$t('emailConnector.mailBox.list.drawer.folder.suggestions')"
+      :aria-label="$t('emailConnector.mailBox.list.drawer.folder.proposals')"
       role="group">
       <email-connector-mail-box-drawer-list-item
         v-for="mail in emails"
@@ -155,7 +155,7 @@ export default {
     emptyMessage() {
       return this.filtered
         ? this.$t('emailConnector.mailBox.list.drawer.noEmail.filtered')
-        : this.$t('emailConnector.mailBox.suggestions.empty');
+        : this.$t('emailConnector.mailBox.proposals.empty');
     },
   },
   watch: {
@@ -196,7 +196,7 @@ export default {
       return refreshWaitingSuggestions(true)
         .then(() => {
           if (waitingSuggestionsReadFailed()) {
-            this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.suggestions.loadError'), 'error');
+            this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.proposals.loadError'), 'error');
           }
         })
         .finally(() => {

@@ -139,7 +139,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="matchWaiting(match)"
                 class="text-caption font-weight-bold text-start">
-                {{ $t('emailConnector.mailBox.automations.proposal.heading', { 0: matchWaiting(match) }) }}
+                {{ $t('emailConnector.mailBox.automations.proposal.toDecide', { 0: matchWaiting(match) }) }}
               </div>
               <email-connector-mail-box-proposal-card
                 v-for="proposal in proposalRuns[match.id].latest"
@@ -152,12 +152,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               <template v-if="proposalRuns[match.id].earlier.length">
                 <div class="d-flex align-center mt-1">
                   <span class="text-caption text-sub-title">
-                    {{ $t('emailConnector.mailBox.automations.proposal.earlier', { 0: proposalRuns[match.id].earlier.length }) }}
+                    {{ $t('emailConnector.mailBox.automations.proposal.earlierProposals', { 0: proposalRuns[match.id].earlier.length }) }}
                   </span>
                   <v-btn
-                    :aria-label="$t(earlierOpen[match.id] ? 'emailConnector.mailBox.automations.proposal.hideEarlier' : 'emailConnector.mailBox.automations.proposal.showEarlier')"
+                    :aria-label="$t(earlierOpen[match.id] ? 'emailConnector.mailBox.automations.proposal.hideEarlierProposals' : 'emailConnector.mailBox.automations.proposal.showEarlierProposals')"
                     :aria-expanded="String(!!earlierOpen[match.id])"
-                    :title="$t(earlierOpen[match.id] ? 'emailConnector.mailBox.automations.proposal.hideEarlier' : 'emailConnector.mailBox.automations.proposal.showEarlier')"
+                    :title="$t(earlierOpen[match.id] ? 'emailConnector.mailBox.automations.proposal.hideEarlierProposals' : 'emailConnector.mailBox.automations.proposal.showEarlierProposals')"
                     class="ms-1"
                     icon
                     small
@@ -497,8 +497,8 @@ export default {
         return '';
       }
       return this.waitingCount === 1
-        ? this.$t('emailConnector.mailBox.automations.waitingOne')
-        : this.$t('emailConnector.mailBox.automations.waiting', { 0: this.waitingCount });
+        ? this.$t('emailConnector.mailBox.automations.toDecideOne')
+        : this.$t('emailConnector.mailBox.automations.toDecide', { 0: this.waitingCount });
     },
     /**
      * Each match's proposals, split between its latest run's and the earlier runs'.
