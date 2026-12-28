@@ -176,17 +176,22 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                    actions beside it. Anything that takes the icon out of the layout --
                    v-if, or v-show, which sets display:none -- resizes the row as the pointer
                    arrives: the date shifts, the pointer ends up over different content,
-                   the hover drops, and the row flickers as long as the cursor rests. -->
+                   the hover drops, and the row flickers as long as the cursor rests.
+                   A 36px button like the row's actions; its negative margins keep the
+                   26px it takes of the line's height, so the row is no taller. -->
               <email-connector-mail-box-drawer-favorite-toggle
                 v-if="!selectMode"
                 :style="{
                   opacity: threadFavorite || isHover ? 1 : 0,
-                  pointerEvents: threadFavorite || isHover ? 'auto' : 'none'
+                  pointerEvents: threadFavorite || isHover ? 'auto' : 'none',
+                  marginTop: '-5px',
+                  marginBottom: '-5px'
                 }"
                 :favorite="threadFavorite"
                 :can-toggle="canToggleFavorite && !selectMode"
                 :shared-owner="starSharedOwner"
-                :size="16"
+                :size="20"
+                :fixed-button-size="36"
                 @toggle="toggleThreadFavorite" />
               <!-- The row's actions stand in the date's place while the pointer or the
                    keyboard rests on the row, or its menu is open (EXO-91677): Archive and
@@ -722,14 +727,14 @@ export default {
       return !this.isMobile && !this.selectMode;
     },
     /**
-     * The width the date's slot keeps so the actions laid over it fit: 36px for the menu's
-     * button and, where offered, 26px each for Archive's and Delete's, the star's box at
-     * its 16px (the favorite toggle's icon size + 10).
+     * The width the date's slot keeps so the actions laid over it fit: 36px per button,
+     * the size of the star's own box, for the menu's and, where offered, Archive's and
+     * Delete's.
      *
      * @returns {String} the CSS width
      */
     rowActionsWidth() {
-      return this.showQuickActions ? '88px' : '36px';
+      return this.showQuickActions ? '108px' : '36px';
     },
     /**
      * Whether the actions stand in the date's place right now: while the row is hovered,
