@@ -562,7 +562,8 @@ public class UserEmailSettingService {
   /**
    * Whether a stored setting already names this connector and this address, so
    * that connecting them again changes nothing the cleanup broadcast is for.
-   * Addresses compare without case, as mail servers treat them.
+   * Addresses compare as {@link EmailSecurityUtils#comparableAddress} writes them:
+   * without the case of their ASCII letters, every other character as written.
    *
    * @param stored the user's stored setting, blank when there is none
    * @param emailConnectorId the connector being connected
@@ -572,7 +573,7 @@ public class UserEmailSettingService {
   private boolean isConnectedAccount(UserEmailSetting stored, long emailConnectorId, String address) {
     return stored != null
         && EmailConnectorUtils.sameConnector(stored.getEmailConnectorId(), emailConnectorId)
-        && StringUtils.equalsIgnoreCase(address, stored.getEmailAddress());
+        && EmailSecurityUtils.comparableAddress(address).equals(EmailSecurityUtils.comparableAddress(stored.getEmailAddress()));
   }
 
   /**

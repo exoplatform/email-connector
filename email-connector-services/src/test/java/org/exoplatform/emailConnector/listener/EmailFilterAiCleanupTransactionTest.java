@@ -289,6 +289,16 @@ class EmailFilterAiCleanupTransactionTest {
   }
 
   @Test
+  void aConnectionOfAnAddressWithAnotherNonAsciiLetterEndsTheApprovals() throws Exception {
+    // U+212A, the Kelvin sign, is another character than the letter k.
+    stored("1", "\u212Aim@acme.com");
+
+    connect("kim@acme.com", false, mock(Store.class));
+
+    assertFalse(approvalStands());
+  }
+
+  @Test
   void aRefusedConnectionKeepsTheApprovals() throws Exception {
     Store store = mock(Store.class);
     doThrow(new MessagingException("refused")).when(store).connect();
@@ -343,9 +353,13 @@ class EmailFilterAiCleanupTransactionTest {
   }
 
   private void connect(boolean broadcast, Store store) throws Exception {
+    connect(ADDRESS, broadcast, store);
+  }
+
+  private void connect(String address, boolean broadcast, Store store) throws Exception {
     UserEmailSetting setting = new UserEmailSetting();
     setting.setEmailConnectorId("1");
-    setting.setEmailAddress(ADDRESS);
+    setting.setEmailAddress(address);
     setting.setEmailPassword("secret");
     Session session = mock(Session.class);
     when(session.getStore()).thenReturn(store);

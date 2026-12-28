@@ -3220,14 +3220,15 @@ public class EmailFilterService {
   }
 
   /**
-   * Tells the AI add-on's side that the owner's mailbox is disconnected, or bound to
-   * another account: the rules' standing approvals no longer hold. Never throws.
+   * Tells the AI add-on's side that the owner's mailbox is disconnected, or that another
+   * account is connected, the first one included: the rules' standing approvals no
+   * longer hold. Never throws.
    *
    * @param username the owner
    */
   public void onMailboxDisconnected(String username) {
     if (StringUtils.isNotBlank(username)) {
-      tellProvider(provider -> provider.onMailboxDisconnected(username), "the disconnected mailbox", username);
+      tellProvider(provider -> provider.onMailboxDisconnected(username), "the disconnected or changed mailbox", username);
     }
   }
 
