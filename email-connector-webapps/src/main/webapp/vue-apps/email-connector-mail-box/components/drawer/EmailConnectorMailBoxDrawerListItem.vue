@@ -177,8 +177,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                    v-if, or v-show, which sets display:none -- resizes the row as the pointer
                    arrives: the date shifts, the pointer ends up over different content,
                    the hover drops, and the row flickers as long as the cursor rests.
-                   A 36px button like the row's actions; its negative margins keep the
-                   26px it takes of the line's height, so the row is no taller. -->
+                   A 36px button like the row's actions, or a bare icon where the flag is
+                   read only; its negative margins take 10px off what it adds to the
+                   line's height (26px for the button), so the row is no taller. -->
               <email-connector-mail-box-drawer-favorite-toggle
                 v-if="!selectMode"
                 :style="{
