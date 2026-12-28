@@ -52,7 +52,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               :title="$t('emailConnector.contacts.detail.share')"
               icon
               v-on="on">
-              <v-icon size="18">
+              <v-icon size="20">
                 fas fa-ellipsis-v
               </v-icon>
             </v-btn>
@@ -60,7 +60,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           <v-list class="pa-0" dense>
             <v-list-item @click="sendByEmail">
               <v-list-item-icon class="me-2 my-2">
-                <v-icon size="16">fas fa-paper-plane</v-icon>
+                <v-icon size="20">fas fa-paper-plane</v-icon>
               </v-list-item-icon>
               <v-list-item-title>
                 {{ $t('emailConnector.contacts.detail.sendByEmail') }}
@@ -70,7 +70,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               v-if="chatDeployed"
               @click="sendByChat">
               <v-list-item-icon class="me-2 my-2">
-                <v-icon size="16">fas fa-comments</v-icon>
+                <v-icon size="20">fas fa-comments</v-icon>
               </v-list-item-icon>
               <v-list-item-title>
                 {{ $t('emailConnector.contacts.detail.sendByChat') }}
@@ -78,7 +78,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             </v-list-item>
             <v-list-item @click="showQrCode">
               <v-list-item-icon class="me-2 my-2">
-                <v-icon size="16">fas fa-qrcode</v-icon>
+                <v-icon size="20">fas fa-qrcode</v-icon>
               </v-list-item-icon>
               <v-list-item-title>
                 {{ $t('emailConnector.contacts.qr.open') }}
@@ -94,7 +94,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               :disabled="publishing"
               @click="publishContact">
               <v-list-item-icon class="me-2 my-2">
-                <v-icon size="16">fas fa-address-book</v-icon>
+                <v-icon size="20">fas fa-address-book</v-icon>
               </v-list-item-icon>
               <v-list-item-title>
                 {{ $t('emailConnector.contacts.detail.publish') }}

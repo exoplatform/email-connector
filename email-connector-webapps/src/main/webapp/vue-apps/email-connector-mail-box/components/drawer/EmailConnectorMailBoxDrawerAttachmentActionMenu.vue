@@ -34,13 +34,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <v-btn
           v-bind="attrs"
           icon
-          small
           :title="$t('emailConnector.mailBox.attachment.actions.tooltip')"
           :aria-label="$t('emailConnector.mailBox.attachment.actions.tooltip')"
           v-on="on"
           @click.stop.prevent="chooseDirection"
           @keydown.enter.stop="chooseDirection">
-          <v-icon size="18" class="text-light-color">fa-ellipsis-v</v-icon>
+          <v-icon size="20" class="text-light-color">fa-ellipsis-v</v-icon>
         </v-btn>
       </template>
       <!-- The whole row opens the attachment on click, so nothing happening in the
@@ -63,7 +62,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               class="d-flex flex-shrink-0"
               width="28"
               height="32">
-              <v-icon class="icon-default-color mx-auto" size="16">
+              <v-icon class="icon-default-color mx-auto" size="20">
                 {{ action.icon }}
               </v-icon>
             </v-sheet>

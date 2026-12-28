@@ -91,7 +91,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       </v-icon>
     </v-list-item-icon>
     <!-- The row's own actions, and the one place this file spends anything per
-         row. What is always here is this empty 28px box: a plain div, no
+         row. What is always here is this empty 36px box: a plain div, no
          listeners, no component. The menu itself is mounted only while the row
          is hovered or focused, so a list of five hundred rows holds ONE menu at
          a time instead of five hundred activators, five hundred v-menus and
@@ -108,12 +108,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
          the icon appears from nothing, the row's content shifts as the pointer
          arrives, the pointer ends up over different content, the hover drops,
          and the row flickers as long as the cursor rests — the very trap the
-         mailbox's opacity avoids. Reserving the width up front costs 28px of
+         mailbox's opacity avoids. Reserving the width up front costs 36px of
          every row and buys a row whose layout never moves. -->
     <div
       v-if="!selectMode"
       class="ms-2 d-flex align-center"
-      style="width: 28px; min-width: 28px;">
+      style="width: 36px; min-width: 36px;">
       <email-connector-contacts-list-item-action-menu
         v-if="revealed || menuOpen"
         :contact="contact"

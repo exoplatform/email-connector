@@ -34,7 +34,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :title="$t('emailConnector.contacts.menu.tooltip')"
         icon
         v-on="on">
-        <v-icon size="18">
+        <v-icon size="20">
           fas fa-ellipsis-v
         </v-icon>
       </v-btn>
@@ -47,7 +47,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :disabled="working || !selectionShareable"
           @click="$emit('send-selection-email')">
           <v-list-item-icon class="me-2 my-auto">
-            <v-icon size="16">fas fa-paper-plane</v-icon>
+            <v-icon size="20">fas fa-paper-plane</v-icon>
           </v-list-item-icon>
           <v-list-item-title>{{ $t('emailConnector.contacts.select.sendByEmail') }}</v-list-item-title>
         </v-list-item>
@@ -57,7 +57,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :disabled="working || !selectionShareable"
           @click="$emit('send-selection-chat')">
           <v-list-item-icon class="me-2 my-auto">
-            <v-icon size="16">fas fa-comments</v-icon>
+            <v-icon size="20">fas fa-comments</v-icon>
           </v-list-item-icon>
           <v-list-item-title>{{ $t('emailConnector.contacts.select.sendByChat') }}</v-list-item-title>
         </v-list-item>
@@ -69,7 +69,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           <v-list-item-icon class="me-2 my-auto">
             <!-- The mailbox's own convention: the icon is the ACTION, so an
                  already-starred selection offers the hollow star. -->
-            <v-icon size="16">{{ favoriteState === 'all' && 'far fa-star' || 'fas fa-star' }}</v-icon>
+            <v-icon size="20">{{ favoriteState === 'all' && 'far fa-star' || 'fas fa-star' }}</v-icon>
           </v-list-item-icon>
           <v-list-item-title>{{ favoriteLabel }}</v-list-item-title>
         </v-list-item>
@@ -79,7 +79,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :disabled="!selectionExportable || !selectionShareable"
           @click="$emit('export-selection')">
           <v-list-item-icon class="me-2 my-auto">
-            <v-icon size="16">fas fa-download</v-icon>
+            <v-icon size="20">fas fa-download</v-icon>
           </v-list-item-icon>
           <v-list-item-title>{{ $t('emailConnector.contacts.select.export') }}</v-list-item-title>
         </v-list-item>

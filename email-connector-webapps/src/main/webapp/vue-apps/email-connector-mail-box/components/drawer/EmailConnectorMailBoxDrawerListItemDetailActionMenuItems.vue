@@ -25,7 +25,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-reply-all
         </v-icon>
       </v-sheet>
@@ -42,7 +42,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-share
         </v-icon>
       </v-sheet>
@@ -62,7 +62,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-print
         </v-icon>
       </v-sheet>
@@ -80,7 +80,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           height="36">
           <v-icon
             class="icon-default-color mx-auto"
-            size="16">
+            size="20">
             fa-code
           </v-icon>
         </v-sheet>
@@ -97,7 +97,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           height="36">
           <v-icon
             class="icon-default-color mx-auto"
-            size="16">
+            size="20">
             fa-download
           </v-icon>
         </v-sheet>
@@ -149,7 +149,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         height="36">
         <v-icon
           class="icon-default-color mx-auto"
-          size="16">
+          size="20">
           fa-filter
         </v-icon>
       </v-sheet>
