@@ -34,11 +34,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     <template #title>
       <span class="me-3">{{ $t('emailConnector.mailBox.attachments.label') }}</span>
       <email-connector-mail-box-drawer-attachments-save-all
+        v-if="attachmentsDrawer"
         :email-attachments="emailAttachments || []" />
     </template>
     <template v-if="attachmentsDrawer" #content>
       <email-connector-mail-box-drawer-attachments-list
-        class="pt-2 ps-4"
+        class="pt-2 px-4"
         :email-attachments="emailAttachments" />
     </template>
   </exo-drawer>

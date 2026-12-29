@@ -2547,14 +2547,22 @@ function savedLocationUrl(documentIds, pickerDetail) {
  * @param {Array} attachments the received attachments to store
  * @param {Object} messages the translated toasts: { success, error, see } — see
  *                 being the success toast's link text to the saved location
- * @returns {Promise} resolved once the picker has been opened (not once saved)
+ * @returns {Promise} resolved once the save has ended, its success or error toast
+ *                    raised, or once the picker is closed without a choice; rejected
+ *                    when the default folder cannot be prepared. It stays pending
+ *                    when the picker fails to load, which raises neither event
  */
 export async function saveAttachmentsInDocuments(attachments, messages = {}) {
   // make the default folder exist first, so the picker opens right inside it rather
   // than at the drive root; the upload would create it too, but not as the default
   await ensureFolderPath([ATTACHMENTS_FOLDER_TITLE]);
 
-  const onCancelled = () => cleanup();
+  let endSave;
+  const saveEnded = new Promise(resolve => endSave = resolve);
+  const onCancelled = () => {
+    cleanup();
+    endSave();
+  };
   const onSelected = (event) => {
     cleanup();
     const detail = event.detail || {};
@@ -2566,7 +2574,8 @@ export async function saveAttachmentsInDocuments(attachments, messages = {}) {
       // the success toast links to the result: the stored document itself for a
       // single attachment, the destination folder for a whole set
       .then(documentIds => notify(messages.success, 'success', savedLocationUrl(documentIds, detail), messages.see))
-      .catch(() => notify(messages.error, 'error'));
+      .catch(() => notify(messages.error, 'error'))
+      .finally(endSave);
   };
   const cleanup = () => {
     document.removeEventListener('documents-folder-picker-selected', onSelected);
@@ -2589,6 +2598,7 @@ export async function saveAttachmentsInDocuments(attachments, messages = {}) {
       workspace: DEFAULT_WORKSPACE,
     },
   }));
+  return saveEnded;
 }
 
 /**

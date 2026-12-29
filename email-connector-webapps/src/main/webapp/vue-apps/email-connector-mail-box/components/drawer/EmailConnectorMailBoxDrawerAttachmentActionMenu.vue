@@ -57,6 +57,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             :key="action.id"
             class="ps-2 pe-4"
             dense
+            :title="$t(action.labelKey)"
             @click.stop="execute(action)">
             <v-sheet
               class="d-flex flex-shrink-0"

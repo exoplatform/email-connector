@@ -20,7 +20,6 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
   <v-btn
     v-if="available"
     icon
-    small
     :loading="saving"
     :title="label"
     :aria-label="label"
