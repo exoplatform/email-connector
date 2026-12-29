@@ -49,7 +49,8 @@ do not, because turning one off only stops a READ (see their subtitles).
           </v-list-item-content>
           <v-list-item-action class="my-0">
             <v-select
-              :value="cacheSize"
+              ref="cacheSizeSelect"
+              :value="cacheSizeShown"
               :items="cacheSizeOptions"
               :loading="savingCacheSize"
               :disabled="savingCacheSize"
@@ -58,6 +59,7 @@ do not, because turning one off only stops a READ (see their subtitles).
               hide-details
               class="flex-grow-0"
               style="max-width: 120px"
+              @input="releaseFocusOfOpenList($refs.cacheSizeSelect)"
               @change="confirmCacheSizeChange" />
           </v-list-item-action>
         </v-list-item>
@@ -72,7 +74,8 @@ do not, because turning one off only stops a READ (see their subtitles).
           </v-list-item-content>
           <v-list-item-action class="my-0">
             <v-select
-              :value="syncPeriod"
+              ref="syncPeriodSelect"
+              :value="syncPeriodShown"
               :items="syncPeriodOptions"
               :loading="savingSyncPeriod"
               :disabled="savingSyncPeriod"
@@ -81,6 +84,7 @@ do not, because turning one off only stops a READ (see their subtitles).
               hide-details
               class="flex-grow-0"
               style="max-width: 120px"
+              @input="releaseFocusOfOpenList($refs.syncPeriodSelect)"
               @change="confirmSyncPeriodChange" />
           </v-list-item-action>
         </v-list-item>
@@ -199,7 +203,7 @@ do not, because turning one off only stops a READ (see their subtitles).
         :ok-label="$t('emailConnector.admin.syncSettings.confirm.button.confirm')"
         :cancel-label="$t('emailConnector.admin.syncSettings.confirm.button.cancel')"
         @ok="saveCacheSize"
-        @closed="pendingCacheSize = null" />
+        @dialog-closed="onCacheSizeConfirmClosed" />
       <confirm-dialog
         ref="syncPeriodConfirmDialog"
         :title="$t('emailConnector.admin.syncSettings.period.confirm.title')"
@@ -207,7 +211,7 @@ do not, because turning one off only stops a READ (see their subtitles).
         :ok-label="$t('emailConnector.admin.syncSettings.confirm.button.confirm')"
         :cancel-label="$t('emailConnector.admin.syncSettings.confirm.button.cancel')"
         @ok="saveSyncPeriod"
-        @closed="pendingSyncPeriod = null" />
+        @dialog-closed="onSyncPeriodConfirmClosed" />
     </template>
   </exo-drawer>
 </template>
@@ -218,10 +222,12 @@ export default {
     return {
       drawerOpened: false,
       cacheSize: null,
+      cacheSizeShown: null,
       cacheSizeOptions: [100, 250, 500, 750, 1000],
       savingCacheSize: false,
       pendingCacheSize: null,
       syncPeriod: null,
+      syncPeriodShown: null,
       // Floor at 5: at 5-minute periods and 1000 connected users, that is
       // already 200 logins/minute against the shared 25-thread Quartz pool —
       // shorter is not offered.
@@ -285,6 +291,7 @@ export default {
       this.$emailConnectorAdministrationService.getEmailBoxCacheSize()
         .then(size => {
           this.cacheSize = size;
+          this.cacheSizeShown = size;
           if (!this.cacheSizeOptions.includes(size)) {
             this.cacheSizeOptions = [...this.cacheSizeOptions, size].sort((first, second) => first - second);
           }
@@ -292,6 +299,7 @@ export default {
       this.$emailConnectorAdministrationService.getEmailBoxSyncPeriod()
         .then(period => {
           this.syncPeriod = period;
+          this.syncPeriodShown = period;
           if (!this.syncPeriodOptions.includes(period)) {
             this.syncPeriodOptions = [...this.syncPeriodOptions, period].sort((first, second) => first - second);
           }
@@ -328,6 +336,31 @@ export default {
         });
     },
     /**
+     * Takes the focus off a list once a value is chosen, so that no focused border stays on it. The
+     * input is blurred at once, the select's own blur() waiting for the next frame: a confirmation
+     * opened right after would otherwise take the input as its opener and focus it again on close.
+     *
+     * @param {Object} select the v-select
+     * @returns {void}
+     */
+    releaseFocus(select) {
+      select?.$refs?.input?.blur();
+      select?.blur?.();
+    },
+    /**
+     * Takes the focus off a list when a value is picked in its open menu, the value it already shows
+     * included: that pick raises no change. A pick made on the closed list with the keyboard keeps
+     * the focus as long as it does not change the value.
+     *
+     * @param {Object} select the v-select
+     * @returns {void}
+     */
+    releaseFocusOfOpenList(select) {
+      if (select?.isMenuActive) {
+        this.releaseFocus(select);
+      }
+    },
+    /**
      * Opens the confirmation before applying a cache size change — every
      * mailbox re-syncs fully once this saves.
      *
@@ -335,6 +368,8 @@ export default {
      * @returns {void}
      */
     confirmCacheSizeChange(value) {
+      this.releaseFocus(this.$refs.cacheSizeSelect);
+      this.cacheSizeShown = value;
       this.pendingCacheSize = value;
       this.$refs.cacheSizeConfirmDialog.open();
     },
@@ -345,14 +380,31 @@ export default {
      */
     saveCacheSize() {
       const value = this.pendingCacheSize;
+      this.pendingCacheSize = null;
       this.savingCacheSize = true;
       this.$emailConnectorAdministrationService.updateEmailBoxCacheSize(value)
         .then(() => {
           this.cacheSize = value;
-          this.$root.$emit('alert-message', this.$t('emailConnector.admin.cacheSize.success'), 'info');
+          this.cacheSizeShown = value;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.cacheSize.success'), 'success');
         })
-        .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.admin.cacheSize.error'), 'error'))
+        .catch(() => {
+          this.cacheSizeShown = this.cacheSize;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.cacheSize.error'), 'error');
+        })
         .finally(() => this.savingCacheSize = false);
+    },
+    /**
+     * Shows the stored value again when the confirmation closes without having been confirmed: the
+     * pending value is still there then, a confirmation taking it first.
+     *
+     * @returns {void}
+     */
+    onCacheSizeConfirmClosed() {
+      if (this.pendingCacheSize !== null) {
+        this.cacheSizeShown = this.cacheSize;
+        this.pendingCacheSize = null;
+      }
     },
     /**
      * Opens the confirmation before applying a sync period change — the
@@ -364,6 +416,8 @@ export default {
      * @returns {void}
      */
     confirmSyncPeriodChange(value) {
+      this.releaseFocus(this.$refs.syncPeriodSelect);
+      this.syncPeriodShown = value;
       this.pendingSyncPeriod = value;
       this.$refs.syncPeriodConfirmDialog.open();
     },
@@ -374,14 +428,31 @@ export default {
      */
     saveSyncPeriod() {
       const value = this.pendingSyncPeriod;
+      this.pendingSyncPeriod = null;
       this.savingSyncPeriod = true;
       this.$emailConnectorAdministrationService.updateEmailBoxSyncPeriod(value)
         .then(() => {
           this.syncPeriod = value;
-          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.period.success'), 'info');
+          this.syncPeriodShown = value;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.period.success'), 'success');
         })
-        .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.period.error'), 'error'))
+        .catch(() => {
+          this.syncPeriodShown = this.syncPeriod;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.period.error'), 'error');
+        })
         .finally(() => this.savingSyncPeriod = false);
+    },
+    /**
+     * Shows the stored value again when the confirmation closes without having been confirmed: the
+     * pending value is still there then, a confirmation taking it first.
+     *
+     * @returns {void}
+     */
+    onSyncPeriodConfirmClosed() {
+      if (this.pendingSyncPeriod !== null) {
+        this.syncPeriodShown = this.syncPeriod;
+        this.pendingSyncPeriod = null;
+      }
     },
     /**
      * Saves the Trash sync switch on change — no confirmation, it only
