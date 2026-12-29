@@ -35,6 +35,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
        regular AI chat about the mail opens with the recorded call and its error as an
        unsent draft. Nothing is decided here: the proposal stays failed, and the chat's own
        approval applies to whatever it runs. -->
+  <!-- A call whose items are accepted one by one, the changes of a note, can't be approved
+       here: the card opens the assistant on it in place of Approve, and still rejects it. -->
   <!-- A done card offers Open, on its folded row and in its details, when the tool's
        stored answer names a page of this eXo -- the task, note, event or activity the call
        created. Any other link, or none, offers nothing. -->
@@ -118,7 +120,18 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
            chevron go under the text together. -->
       <div class="d-flex align-center ms-auto flex-shrink-0">
         <v-btn
-          v-if="waiting && actions && !allowRow"
+          v-if="waiting && itemsOpener"
+          :aria-label="$t('emailConnector.mailBox.automations.proposal.openInToDecideLabel', { 0: title })"
+          :disabled="!!busy"
+          class="ms-2 px-3"
+          color="primary"
+          elevation="0"
+          small
+          @click="openToDecide">
+          {{ $t('emailConnector.mailBox.automations.proposal.openInToDecide') }}
+        </v-btn>
+        <v-btn
+          v-if="waiting && actions && !proposal.itemsDecided && !allowRow"
           :aria-label="$t('emailConnector.mailBox.automations.proposal.approveLabel', { 0: title })"
           :loading="busy === 'approve'"
           :disabled="!!busy"
@@ -461,6 +474,15 @@ export default {
       return extensions.find(extension => extension?.fixInChat) || null;
     },
     /**
+     * The AI glue's opener of the assistant on a proposal whose items are accepted one by
+     * one, such as the changes of a note (EXO-98465).
+     *
+     * @returns {Object|null} {openToDecide(proposal)}, null for any other proposal
+     */
+    itemsOpener() {
+      return this.proposal.itemsDecided && this.actions?.openToDecide ? this.actions : null;
+    },
+    /**
      * @returns {Boolean} whether the card offers Fix it in the chat: a failed call, with the AI glue
      */
     fixable() {
@@ -664,12 +686,13 @@ export default {
     },
     /**
      * Whether the card shows the action row of an approval its rule may be allowed:
-     * waiting, decidable here, and allowable for the rule.
+     * waiting, decidable here, and allowable for the rule. A call whose items are
+     * accepted one by one is allowed where it is decided, in the assistant.
      *
      * @returns {boolean} true to show it
      */
     allowRow() {
-      return !!(this.waiting && this.actions && this.proposal.allowableForSource);
+      return !!(this.waiting && this.actions && this.proposal.allowableForSource && !this.proposal.itemsDecided);
     },
     /**
      * The mail's other suggestions waiting for the same tool: a "Don't ask again"
@@ -992,6 +1015,22 @@ export default {
           }
           return updated;
         });
+    },
+    /**
+     * Opens the assistant on this proposal, where each of its items is accepted or
+     * rejected. Nothing is decided here; the panel is read again, in case it was
+     * decided meanwhile in another tab.
+     *
+     * @returns {Promise} resolved once the assistant is asked to open
+     */
+    openToDecide() {
+      this.busy = 'open';
+      this.error = null;
+      return Promise.resolve()
+        .then(() => this.itemsOpener.openToDecide(this.proposal))
+        .then(() => this.$emit('refresh'))
+        .catch(() => this.error = this.$t('emailConnector.mailBox.automations.proposal.error.generic'))
+        .finally(() => this.busy = null);
     },
     /**
      * Ticks or unticks "Don't ask again for this filter", unless a decision is running.
