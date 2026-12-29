@@ -37,7 +37,8 @@ close: the status refresh timer lives exactly that long.
       </v-list-item-content>
       <v-list-item-action class="my-0">
         <v-select
-          :value="inactivePeriod"
+          ref="inactivePeriodSelect"
+          :value="inactivePeriodShown"
           :items="inactivePeriodItems"
           :loading="savingInactivePeriod"
           :disabled="savingInactivePeriod"
@@ -46,6 +47,7 @@ close: the status refresh timer lives exactly that long.
           hide-details
           class="flex-grow-0"
           style="max-width: 120px"
+          @input="releaseFocusOfOpenList($refs.inactivePeriodSelect)"
           @change="confirmInactivePeriodChange" />
       </v-list-item-action>
     </v-list-item>
@@ -60,7 +62,8 @@ close: the status refresh timer lives exactly that long.
       </v-list-item-content>
       <v-list-item-action class="my-0">
         <v-select
-          :value="activityThresholdDays"
+          ref="activityThresholdSelect"
+          :value="activityThresholdDaysShown"
           :items="activityThresholdItems"
           :loading="savingActivityThreshold"
           :disabled="savingActivityThreshold"
@@ -69,6 +72,7 @@ close: the status refresh timer lives exactly that long.
           hide-details
           class="flex-grow-0"
           style="max-width: 120px"
+          @input="releaseFocusOfOpenList($refs.activityThresholdSelect)"
           @change="onActivityThresholdChange" />
       </v-list-item-action>
     </v-list-item>
@@ -83,7 +87,8 @@ close: the status refresh timer lives exactly that long.
       </v-list-item-content>
       <v-list-item-action class="my-0">
         <v-select
-          :value="syncThreads"
+          ref="syncThreadsSelect"
+          :value="syncThreadsShown"
           :items="syncThreadsOptions"
           :loading="savingSyncThreads"
           :disabled="savingSyncThreads"
@@ -92,6 +97,7 @@ close: the status refresh timer lives exactly that long.
           hide-details
           class="flex-grow-0"
           style="max-width: 120px"
+          @input="releaseFocusOfOpenList($refs.syncThreadsSelect)"
           @change="confirmSyncThreadsChange" />
       </v-list-item-action>
     </v-list-item>
@@ -112,7 +118,7 @@ close: the status refresh timer lives exactly that long.
       :ok-label="$t('emailConnector.admin.syncSettings.confirm.button.confirm')"
       :cancel-label="$t('emailConnector.admin.syncSettings.confirm.button.cancel')"
       @ok="saveInactivePeriod"
-      @closed="pendingInactivePeriod = null" />
+      @dialog-closed="onInactivePeriodConfirmClosed" />
     <confirm-dialog
       ref="syncThreadsConfirmDialog"
       :title="$t('emailConnector.admin.syncSettings.threads.confirm.title')"
@@ -120,7 +126,7 @@ close: the status refresh timer lives exactly that long.
       :ok-label="$t('emailConnector.admin.syncSettings.confirm.button.confirm')"
       :cancel-label="$t('emailConnector.admin.syncSettings.confirm.button.cancel')"
       @ok="saveSyncThreads"
-      @closed="pendingSyncThreads = null" />
+      @dialog-closed="onSyncThreadsConfirmClosed" />
   </div>
 </template>
 
@@ -141,13 +147,16 @@ export default {
   data() {
     return {
       inactivePeriod: null,
+      inactivePeriodShown: null,
       inactivePeriodOptions: [30, 60, 180, 360, 720, 1440],
       savingInactivePeriod: false,
       pendingInactivePeriod: null,
       activityThresholdDays: null,
+      activityThresholdDaysShown: null,
       activityThresholdOptions: [3, 7, 14, 30, 60],
       savingActivityThreshold: false,
       syncThreads: null,
+      syncThreadsShown: null,
       syncThreadsOptions: [2, 4, 8, 10, 16, 24, 32, 48, 64],
       savingSyncThreads: false,
       pendingSyncThreads: null,
@@ -204,11 +213,13 @@ export default {
       this.$emailConnectorAdministrationService.getEmailBoxActivityThresholdDays()
         .then(days => {
           this.activityThresholdDays = days;
+          this.activityThresholdDaysShown = days;
           this.activityThresholdOptions = this.withStoredValue(this.activityThresholdOptions, days);
         });
       this.$emailConnectorAdministrationService.getEmailSyncThreads()
         .then(threads => {
           this.syncThreads = threads;
+          this.syncThreadsShown = threads;
           this.syncThreadsOptions = this.withStoredValue(this.syncThreadsOptions, threads);
         });
     },
@@ -222,6 +233,7 @@ export default {
       this.$emailConnectorAdministrationService.getEmailBoxInactiveSyncPeriod()
         .then(minutes => {
           this.inactivePeriod = minutes;
+          this.inactivePeriodShown = minutes;
           this.inactivePeriodOptions = this.withStoredValue(this.inactivePeriodOptions, minutes);
         });
     },
@@ -292,6 +304,31 @@ export default {
       return Number(value || 0).toLocaleString(language);
     },
     /**
+     * Takes the focus off a list once a value is chosen, so that no focused border stays on it. The
+     * input is blurred at once, the select's own blur() waiting for the next frame: a confirmation
+     * opened right after would otherwise take the input as its opener and focus it again on close.
+     *
+     * @param {Object} select the v-select
+     * @returns {void}
+     */
+    releaseFocus(select) {
+      select?.$refs?.input?.blur();
+      select?.blur?.();
+    },
+    /**
+     * Takes the focus off a list when a value is picked in its open menu, the value it already shows
+     * included: that pick raises no change. A pick made on the closed list with the keyboard keeps
+     * the focus as long as it does not change the value.
+     *
+     * @param {Object} select the v-select
+     * @returns {void}
+     */
+    releaseFocusOfOpenList(select) {
+      if (select?.isMenuActive) {
+        this.releaseFocus(select);
+      }
+    },
+    /**
      * Opens the confirmation before applying an inactive period change — it
      * delays every inactive user's notifications by up to the new period.
      *
@@ -299,6 +336,8 @@ export default {
      * @returns {void}
      */
     confirmInactivePeriodChange(value) {
+      this.releaseFocus(this.$refs.inactivePeriodSelect);
+      this.inactivePeriodShown = value;
       this.pendingInactivePeriod = value;
       this.$refs.inactivePeriodConfirmDialog.open();
     },
@@ -309,14 +348,31 @@ export default {
      */
     saveInactivePeriod() {
       const value = this.pendingInactivePeriod;
+      this.pendingInactivePeriod = null;
       this.savingInactivePeriod = true;
       this.$emailConnectorAdministrationService.saveEmailBoxInactiveSyncPeriod(value)
         .then(() => {
           this.inactivePeriod = value;
-          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.inactivePeriod.success'), 'info');
+          this.inactivePeriodShown = value;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.inactivePeriod.success'), 'success');
         })
-        .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.inactivePeriod.error'), 'error'))
+        .catch(() => {
+          this.inactivePeriodShown = this.inactivePeriod;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.inactivePeriod.error'), 'error');
+        })
         .finally(() => this.savingInactivePeriod = false);
+    },
+    /**
+     * Shows the stored value again when the confirmation closes without having been confirmed: the
+     * pending value is still there then, a confirmation taking it first.
+     *
+     * @returns {void}
+     */
+    onInactivePeriodConfirmClosed() {
+      if (this.pendingInactivePeriod !== null) {
+        this.inactivePeriodShown = this.inactivePeriod;
+        this.pendingInactivePeriod = null;
+      }
     },
     /**
      * Saves the activity threshold on change — no confirmation: it only moves
@@ -326,10 +382,19 @@ export default {
      * @returns {void}
      */
     onActivityThresholdChange(days) {
+      this.releaseFocus(this.$refs.activityThresholdSelect);
+      this.activityThresholdDaysShown = days;
       this.savingActivityThreshold = true;
       this.$emailConnectorAdministrationService.saveEmailBoxActivityThresholdDays(days)
-        .then(() => this.activityThresholdDays = days)
-        .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.activityThreshold.error'), 'error'))
+        .then(() => {
+          this.activityThresholdDays = days;
+          this.activityThresholdDaysShown = days;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.activityThreshold.success'), 'success');
+        })
+        .catch(() => {
+          this.activityThresholdDaysShown = this.activityThresholdDays;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.activityThreshold.error'), 'error');
+        })
         .finally(() => this.savingActivityThreshold = false);
     },
     /**
@@ -341,6 +406,8 @@ export default {
      * @returns {void}
      */
     confirmSyncThreadsChange(value) {
+      this.releaseFocus(this.$refs.syncThreadsSelect);
+      this.syncThreadsShown = value;
       this.pendingSyncThreads = value;
       this.$refs.syncThreadsConfirmDialog.open();
     },
@@ -351,14 +418,31 @@ export default {
      */
     saveSyncThreads() {
       const value = this.pendingSyncThreads;
+      this.pendingSyncThreads = null;
       this.savingSyncThreads = true;
       this.$emailConnectorAdministrationService.saveEmailSyncThreads(value)
         .then(() => {
           this.syncThreads = value;
-          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.threads.success'), 'info');
+          this.syncThreadsShown = value;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.threads.success'), 'success');
         })
-        .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.threads.error'), 'error'))
+        .catch(() => {
+          this.syncThreadsShown = this.syncThreads;
+          this.$root.$emit('alert-message', this.$t('emailConnector.admin.syncSettings.threads.error'), 'error');
+        })
         .finally(() => this.savingSyncThreads = false);
+    },
+    /**
+     * Shows the stored value again when the confirmation closes without having been confirmed: the
+     * pending value is still there then, a confirmation taking it first.
+     *
+     * @returns {void}
+     */
+    onSyncThreadsConfirmClosed() {
+      if (this.pendingSyncThreads !== null) {
+        this.syncThreadsShown = this.syncThreads;
+        this.pendingSyncThreads = null;
+      }
     },
   },
 };

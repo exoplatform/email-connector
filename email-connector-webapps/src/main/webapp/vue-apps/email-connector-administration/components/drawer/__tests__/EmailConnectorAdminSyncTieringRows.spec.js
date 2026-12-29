@@ -186,7 +186,7 @@ describe('EmailConnectorAdminSyncTieringRows', () => {
     await flushPromises();
     expect(service.saveEmailBoxActivityThresholdDays).toHaveBeenCalledWith(30);
     expect(wrapper.vm.activityThresholdDays).toBe(30);
-    expect(emit).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith('alert-message', 'emailConnector.admin.syncSettings.activityThreshold.success', 'success');
   });
 
   it('surfaces a refused "Inactive after" save (400) as an error alert and keeps the old value', async () => {
@@ -211,7 +211,7 @@ describe('EmailConnectorAdminSyncTieringRows', () => {
     await flushPromises();
     expect(service.saveEmailBoxInactiveSyncPeriod).toHaveBeenCalledWith(180);
     expect(wrapper.vm.inactivePeriod).toBe(180);
-    expect(emit).toHaveBeenCalledWith('alert-message', 'emailConnector.admin.syncSettings.inactivePeriod.success', 'info');
+    expect(emit).toHaveBeenCalledWith('alert-message', 'emailConnector.admin.syncSettings.inactivePeriod.success', 'success');
 
     wrapper.vm.confirmSyncThreadsChange(24);
     expect(service.saveEmailSyncThreads).not.toHaveBeenCalled();
