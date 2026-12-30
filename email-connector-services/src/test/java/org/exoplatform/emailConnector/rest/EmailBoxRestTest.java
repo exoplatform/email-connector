@@ -2061,7 +2061,7 @@ public class EmailBoxRestTest {
                                                     .contentType(MediaType.APPLICATION_JSON)
                                                     .content("{\"draftLocalId\":\"draft-1\",\"changedElsewhere\":true}"))
            .andExpect(status().isOk())
-           .andExpect(jsonPath("$.changedElsewhere").doesNotExist());
+           .andExpect(jsonPath("$.changedElsewhere").doesNotHaveJsonPath());
     ArgumentCaptor<Email> read = ArgumentCaptor.forClass(Email.class);
     verify(emailBoxService).saveDraft(read.capture(), anyString(), anyBoolean());
     assertNull(read.getValue().getChangedElsewhere());
@@ -2098,6 +2098,27 @@ public class EmailBoxRestTest {
     doThrow(new ScheduledSendConflictException(ScheduledSendConflictException.SENDING)).when(emailBoxService)
                                                                                         .deleteDraft("draft-1", SIMPLE_USER);
     mockMvc.perform(delete(EMAIL_BOX_PATH + "/drafts/draft-1").with(testSimpleUser())).andExpect(status().isConflict());
+  }
+
+  /**
+   * EXO-98514 -- a discard that names the revision its writer read is answered 409 with its
+   * code when the draft was written since, and one that names none is a plain discard.
+   *
+   * @throws Exception if a request fails
+   */
+  @Test
+  void aDiscardOfADraftChangedElsewhereAnswersConflict() throws Exception {
+    doThrow(new ScheduledSendConflictException(ScheduledSendConflictException.CHANGED_ELSEWHERE)).when(emailBoxService)
+                                                                                                 .deleteDraftAsRead("draft-1", SIMPLE_USER, 6L);
+    when(emailBoxService.deleteDraftAsRead("draft-1", SIMPLE_USER, 7L)).thenReturn(true);
+    when(emailBoxService.deleteDraft("draft-1", SIMPLE_USER)).thenReturn(true);
+    mockMvc.perform(delete(EMAIL_BOX_PATH + "/drafts/draft-1?readRevision=6").with(testSimpleUser()))
+           .andExpect(status().isConflict())
+           .andExpect(status().reason("emailConnector.drafts.changedElsewhere"));
+    mockMvc.perform(delete(EMAIL_BOX_PATH + "/drafts/draft-1?readRevision=7").with(testSimpleUser())).andExpect(status().isOk());
+    verify(emailBoxService, never()).deleteDraft(anyString(), anyString());
+    mockMvc.perform(delete(EMAIL_BOX_PATH + "/drafts/draft-1").with(testSimpleUser())).andExpect(status().isOk());
+    verify(emailBoxService).deleteDraft("draft-1", SIMPLE_USER);
   }
 
   /**

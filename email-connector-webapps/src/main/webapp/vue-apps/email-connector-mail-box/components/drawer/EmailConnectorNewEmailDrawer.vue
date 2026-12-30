@@ -506,6 +506,8 @@ function newDraftSession() {
     // The draft was found deleted, or sent elsewhere, since the last click on Send: a send
     // under way does not go out as a new mail.
     gone: false,
+    // Thrown away by the user: an answer still to come keeps nothing of it.
+    discarded: false,
     // The composer's signature at that revision: anything else on screen is the user's
     // writing since.
     readSignature: null,
@@ -2299,9 +2301,10 @@ export default {
       }
       const session = this.draftSession;
       const conflict = session.conflict;
-      const draftLocalId = session.localId;
+      const snapshot = this.snapshotDraft();
+      session.discarded = true;
       this.emptyComposer();
-      if (!draftLocalId || conflict?.asking) {
+      if (!session.localId || conflict?.asking) {
         this.close();
         return;
       }
@@ -2311,14 +2314,14 @@ export default {
         this.keepAsNewDraft(session, conflict.other.snapshot)
           .then(kept => {
             if (kept) {
-              this.deleteDiscarded(draftLocalId);
+              this.deleteDiscarded(session, snapshot);
             }
           });
         return;
       }
       const emptied = this.draftSession;
       this.discarding = true;
-      this.deleteDiscarded(draftLocalId).finally(() => {
+      this.deleteDiscarded(session, snapshot).finally(() => {
         this.discarding = false;
         if (emptied === this.draftSession) {
           this.close();
@@ -2326,13 +2329,32 @@ export default {
       });
     },
     /**
-     * Deletes a draft the user discarded, and says so when it could not be.
+     * Deletes a draft the user discarded, as it was read here, and says so when it could
+     * not be. One that EVA, or another window, wrote since is left in Drafts, and said
+     * (EXO-98514): the user never saw that text.
      *
-     * @param {string} draftLocalId - the draft
+     * @param {object} session - the draft session, already off the screen
+     * @param {object} snapshot - the text that was on screen
      * @returns {Promise<void>} resolved once deleted, or said
      */
-    deleteDiscarded(draftLocalId) {
-      return this.$emailConnectorMailBoxService.deleteDraft(draftLocalId).then(() => {
+    deleteDiscarded(session, snapshot) {
+      const service = this.$emailConnectorMailBoxService;
+      const discard = () => session.localId && service.deleteDraft(session.localId, session.revision);
+      // After the writes in flight, whose answers move the revision read here.
+      return session.queue.then(discard).catch(async error => {
+        if (error?.code !== DRAFT_CHANGED_ELSEWHERE) {
+          throw error;
+        }
+        // Moved by this composer's own request, a send refused after its text was stored:
+        // deleted from there. Read by a save the server does not write, as elsewhere.
+        const stored = await service.saveDraft(this.draftPayload(snapshot, session.localId, session.revision + 1), false);
+        if (stored && !this.isOwnText(session, stored)) {
+          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed.leftInDrafts'), 'info');
+          return null;
+        }
+        session.revision = stored?.draftRevision || session.revision;
+        return stored && discard();
+      }).then(() => {
         this.$root.$emit('refresh-email-box');
       }).catch(() => {
         document.dispatchEvent(new CustomEvent('alert-message', {detail: {
@@ -2793,6 +2815,9 @@ export default {
      * @returns {boolean} whether to send the save once more
      */
     onDroppedSave(session, snapshot, stored, closing) {
+      if (session.discarded) {
+        return false;
+      }
       const closed = this.isLeft(session);
       const unchanged = snapshot.signature === session.readSignature;
       const outcome = droppedSaveOutcome({

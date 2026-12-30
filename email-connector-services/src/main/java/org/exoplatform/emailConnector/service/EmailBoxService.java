@@ -12770,6 +12770,26 @@ public class EmailBoxService {
   }
 
   /**
+   * Discards a draft as {@link #deleteDraft(String, String)} does, unless it was written
+   * after the state its writer read (EXO-98514): the text EVA, or another window, wrote
+   * since is then kept, and nothing is removed.
+   *
+   * @param draftLocalId the composer's handle on the draft
+   * @param username the mailbox owner
+   * @param readRevision the revision of the text its writer had on screen
+   * @return true when a draft was found and removed
+   * @throws IllegalAccessException if the user may not use their mailbox
+   * @throws ScheduledSendConflictException {@value ScheduledSendConflictException#CHANGED_ELSEWHERE}
+   */
+  public boolean deleteDraftAsRead(String draftLocalId, String username, long readRevision) throws IllegalAccessException {
+    return deleteDraft(draftLocalId, username, stored -> {
+      if (stored.getDraftRevision() != null && readRevision < stored.getDraftRevision()) {
+        throw new ScheduledSendConflictException(ScheduledSendConflictException.CHANGED_ELSEWHERE);
+      }
+    });
+  }
+
+  /**
    * Discards a draft as {@link #deleteDraft(String, String)} does, once {@code check}
    * accepts the row: it runs under the draft's lock on the row as it is stored, marked
    * {@code scheduled} when it is, before anything is removed. A caller that had the user

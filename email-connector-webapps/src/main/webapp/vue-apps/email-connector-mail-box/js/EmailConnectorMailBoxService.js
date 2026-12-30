@@ -1775,11 +1775,16 @@ export function getDraftAttachmentUrl(draftLocalId, attachmentId) {
  * ever discard one draft ignore the field and keep showing their one message.
  *
  * @param {string} draftLocalId the draft's local id
+ * @param {number} readRevision the revision of the text the user had on screen: a draft
+ *          written since is not deleted, and refused with
+ *          emailConnector.drafts.changedElsewhere (EXO-98514). Absent, the draft is
+ *          deleted whatever it says
  * @returns {Promise} resolves once the draft is gone; rejects with an Error carrying
  *          `status`, the HTTP status the server answered
  */
-export function deleteDraft(draftLocalId) {
-  return fetch(`/email-connector/rest/email-box/drafts/${encodeURIComponent(draftLocalId)}`, {
+export function deleteDraft(draftLocalId, readRevision) {
+  const read = readRevision ? `?readRevision=${readRevision}` : '';
+  return fetch(`/email-connector/rest/email-box/drafts/${encodeURIComponent(draftLocalId)}${read}`, {
     credentials: 'include',
     method: 'DELETE'
   }).then((resp) => {

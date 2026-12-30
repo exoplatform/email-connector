@@ -9727,6 +9727,30 @@ public class EmailBoxServiceTest {
     verify(userEmailSettingService, never()).connect(anyString(), anyString());
   }
 
+  /**
+   * EXO-98514 -- a discard asked from an older text than the stored one removes nothing,
+   * here nor on the mail server: its writer has not seen what EVA, or another window,
+   * wrote since. One asked from the text that stands removes the draft.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aDiscardMadeFromAnOlderTextRemovesNothing() throws Exception {
+    givenAUsableMailbox();
+    Email stored = draft("draft-1");
+    stored.setId(9L);
+    stored.setDraftRevision(7L);
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(stored);
+    ScheduledSendConflictException refused = assertThrows(ScheduledSendConflictException.class,
+                                                          () -> emailBoxService.deleteDraftAsRead("draft-1", TEST_USER, 6L));
+    assertEquals("emailConnector.drafts.changedElsewhere", refused.getMessage());
+    verify(emailBoxStorage, never()).deleteEmailsByIds(any());
+    verify(userEmailSettingService, never()).connect(anyString(), anyString());
+
+    assertTrue(emailBoxService.deleteDraftAsRead("draft-1", TEST_USER, 7L));
+    verify(emailBoxStorage).deleteEmailsByIds(List.of(9L));
+  }
+
   @Test
   void aPushRemovesThePreviousCopyOnlyAfterTheNewOneIsUp() throws Exception {
     // Append before delete, always. If everything after the append fails the user sees

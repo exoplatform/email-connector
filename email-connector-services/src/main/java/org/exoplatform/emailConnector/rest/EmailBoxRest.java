@@ -2179,23 +2179,32 @@ public class EmailBoxRest {
    *
    * @param request the caller's request, for the acting user
    * @param draftLocalId the draft's local id
+   * @param readRevision the revision of the text the user had on screen, or null to
+   *          discard the draft whatever it says
    * @return the answer, as ResponseEntity&lt;String&gt;
    */
   @DeleteMapping("/drafts/{draftLocalId}")
   @Secured("users")
   @Operation(summary = "Discards a draft", method = "DELETE",
-             description = "Removes the draft: the copy on the mail server first, then the local row. Answers 404 for an id the caller has no draft under, so a draft id never reveals whether it exists, and 500 when the server copy could not be removed — in which case the local row is deliberately kept, so the two never disagree about whether the draft still exists.")
+             description = "Removes the draft: the copy on the mail server first, then the local row. Answers 404 for an id the caller has no draft under, so a draft id never reveals whether it exists, and 500 when the server copy could not be removed — in which case the local row is deliberately kept, so the two never disagree about whether the draft still exists. With readRevision, a draft written since that revision is kept, and answered 409 emailConnector.drafts.changedElsewhere.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
-      @ApiResponse(responseCode = "409", description = "The draft is scheduled and being sent (emailConnector.scheduled.sending)"),
+      @ApiResponse(responseCode = "409", description = "The draft is scheduled and being sent (emailConnector.scheduled.sending), or changed since readRevision (emailConnector.drafts.changedElsewhere)"),
       @ApiResponse(responseCode = "500", description = "The copy on the mail server could not be removed"), })
   public ResponseEntity<String> deleteDraft(HttpServletRequest request,
                                             @Parameter(description = "The draft's local id", required = true)
                                             @PathVariable("draftLocalId")
-                                            String draftLocalId) {
+                                            String draftLocalId,
+                                            @Parameter(description = "The revision of the text the user had on screen")
+                                            @RequestParam(value = "readRevision", required = false)
+                                            Long readRevision) {
     try {
-      if (!emailBoxService.deleteDraft(draftLocalId, request.getRemoteUser())) {
+      boolean deleted = readRevision == null ? emailBoxService.deleteDraft(draftLocalId, request.getRemoteUser())
+                                             : emailBoxService.deleteDraftAsRead(draftLocalId,
+                                                                                 request.getRemoteUser(),
+                                                                                 readRevision);
+      if (!deleted) {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND);
       }
       return ResponseEntity.ok().build();
