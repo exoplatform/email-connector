@@ -117,4 +117,11 @@ public class EmailFilterProposal {
    * on, which the card then offers (EXO-90956).
    */
   private boolean                  allowableForSource;
+
+  /**
+   * Whether the call's items, such as the changes of a note, are accepted one by one:
+   * the mail's card can't show that choice, so it opens the assistant on the proposal
+   * in place of Approve (EXO-98465).
+   */
+  private boolean                  itemsDecided;
 }

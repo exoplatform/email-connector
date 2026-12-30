@@ -75,6 +75,7 @@ public class EmailFilterProposalStorage {
                                    entity.getConversationId(),
                                    entity.getResult(),
                                    entity.getLastError(),
+                                   false,
                                    false);
   }
 
