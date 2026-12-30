@@ -12437,9 +12437,9 @@ public class EmailBoxService {
    * one, which only a request naming no revision reaches
    * ({@link #requireReadAsItStands}). Everywhere else a save carrying a revision the
    * row has already reached is dropped, and rightly so — it is a late autosave carrying
-   * text the user has typed past. A send is not that: it is an explicit act, it carries the text on screen at
-   * the moment the user pressed the button, and there is nothing newer it could be
-   * losing. Letting the guard drop it would mean sending one thing and keeping
+   * text the user has typed past. A send is not that: it is an explicit act, it carries
+   * the text on screen at the moment the user pressed the button, and there is nothing
+   * newer it could be losing. Letting the guard drop it would mean sending one thing and keeping
    * another, which is precisely what saving first exists to prevent.
    *
    * The row's identity — its id, its Message-ID, its IMAP UID, its threading — is

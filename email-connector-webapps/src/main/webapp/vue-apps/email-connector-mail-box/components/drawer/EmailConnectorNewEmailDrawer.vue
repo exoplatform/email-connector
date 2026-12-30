@@ -633,6 +633,8 @@ export default {
       draftSession: newDraftSession(),
       // The draft session and generation the no-subject question was asked on.
       subjectAsked: null,
+      // The opening whose signature and preferences are being read, null when none is.
+      opening: null,
       // The composed text as it stood at the last save, so a save that would change
       // nothing is never made. Comparing what we have against what we sent is cheaper
       // and more honest than trying to track "dirty" through a dozen input events.
@@ -955,14 +957,21 @@ export default {
      * @returns {Promise} resolves once the composer is open
      */
     async open(email, forward, replyAll, prefill) {
-      this.leaveDraft();
-      this.attachments = [];
-      this.resetDraftTracking();
-      this.scheduledEdit = null;
+      const opening = {};
+      this.opening = opening;
       // Awaited before anything is written into the body, because the prefill
       // IS the body: patching a signature in after the drawer opened would race
       // the editor echo and the saved-signature stamp.
       const [signature, readReceiptDefault] = await Promise.all([this.signatureBlock(), this.readReceiptDefault()]);
+      if (opening !== this.opening) {
+        // Another mail was opened since: the last one asked for is the one shown.
+        return;
+      }
+      this.opening = null;
+      // Only now, in one go with the fields below: what was on screen is left once, and
+      // nothing of it, its recipients included, is under the new mail's session.
+      this.leaveDraft();
+      this.emptyComposer();
       this.readReceiptRequested = readReceiptDefault;
       this.title = this.drawerTitle(email, forward);
       this.seedRecipients(email, forward, replyAll, prefill);
@@ -1262,8 +1271,8 @@ export default {
      *   about it yet.
      *
      * Closing the drawer while the copy is in flight is safe rather than lucky: the copy
-     * runs in the session's queue, so the closing save waits for it and goes out from the
-     * revision it left. What is sent is built from the row.
+     * runs in the session's queue, so the closing save waits for it, and is sent once more from
+     * the revision it left. What is sent is built from the row.
      *
      * @param {object} email - the message being forwarded
      * @returns {void}
@@ -1694,6 +1703,7 @@ export default {
      * @returns {void}
      */
     openOnDraft(draft, scheduled) {
+      this.opening = null;
       this.leaveDraft();
       this.scheduledEdit = null;
       this.resumingScheduled = !!scheduled;
@@ -2368,7 +2378,7 @@ export default {
       // A scheduled mail being edited is saved by its Update only: the server refuses
       // any save of it, and closing without a change must leave it untouched.
       if (!this.newEmailDrawer || this.savedSignature === null || this.editorEchoing || this.scheduledEdit
-          || this.choosingDraftText) {
+          || this.choosingDraftText || this.draftSession.sending) {
         return;
       }
       clearTimeout(this.localSaveTimer);
@@ -2438,7 +2448,9 @@ export default {
      * @returns {void}
      */
     saveDraft(push) {
-      if (this.scheduledEdit || this.choosingDraftText) {
+      // Nor while the mail is going (EXO-98514): what is typed then is kept once it went, or
+      // saved again as usual when it did not.
+      if (this.scheduledEdit || this.choosingDraftText || this.draftSession.sending) {
         return;
       }
       const snapshot = this.snapshotDraft();
@@ -2654,6 +2666,11 @@ export default {
       const previousState = session.state;
       session.sent.push(draftFingerprint(payload));
       const saved = await this.$emailConnectorMailBoxService.saveDraft(payload, push);
+      if (!saved && closing && session.localId && snapshot.signature !== session.readSignature) {
+        // Deleted or sent elsewhere, and closed on words stored nowhere (EXO-98514). An
+        // untouched text is not brought back.
+        this.keepAsNewDraft(session, snapshot);
+      }
       if (!saved?.changedElsewhere) {
         this.applySavedDraft(session, saved, snapshot, previousState, push, push && !closing);
         return;
@@ -3052,7 +3069,7 @@ export default {
      * @returns {void}
      */
     recoverText(session, snapshot) {
-      if (this.newEmailDrawer) {
+      if (this.newEmailDrawer || this.opening) {
         setTimeout(() => this.keepAsNewDraft(session, snapshot, true), KEEP_AGAIN_MS);
         return;
       }
@@ -3203,7 +3220,7 @@ export default {
         }
         const blob = await response.blob();
         const mimeType = file.mimeType || blob.type;
-        const uploadId = await this.$uploadService.upload(new File([blob], file.name, {type: mimeType}), this.$uploadService.generateRandomId());
+        const uploadId = await this.$uploadService.upload(new File([blob], file.name, {type: mimeType}), this.$uploadService.generateRandomId(), abort.signal);
         if (abort.signal.aborted) {
           return null;
         }
@@ -3302,12 +3319,17 @@ export default {
     },
     /**
      * A mail that went: the composer is emptied and closed when it is still on it, and left
-     * alone when the user is writing another one.
+     * alone when the user is writing another one. Words typed after the click are not in the
+     * mail: they are kept as a new draft.
      *
-     * @param {object} session - the draft session it went from
+     * @param {object} asked - what was sent (askToSend)
      * @returns {void}
      */
-    closeSent(session) {
+    closeSent({session, snapshot}) {
+      const last = session.left || (this.isLeft(session) ? null : this.snapshotDraft());
+      if (last && last.signature !== snapshot.signature) {
+        this.keepAsNewDraft(session, last);
+      }
       session.sending = false;
       session.left = null;
       if (session === this.draftSession) {
@@ -3332,6 +3354,7 @@ export default {
         this.scheduling = false;
       }
       if (!this.isLeft(session)) {
+        this.onComposeChanged();
         return false;
       }
       const left = session.left;
@@ -3502,7 +3525,8 @@ export default {
     },
     /**
      * Goes on without a subject, as the user confirmed -- for the text they were asked
-     * about: when another took its place meanwhile (EXO-98514), they are told instead.
+     * about: when another took its place meanwhile (EXO-98514), they are told instead, and
+     * nothing is done of a mail that is not on screen any more.
      *
      * @param {object} email - the payload the question was asked on
      * @returns {void}
@@ -3511,7 +3535,7 @@ export default {
       const {session, generation} = this.subjectAsked || {};
       if (session === this.draftSession && generation === session.generation) {
         this.sendEmail(email);
-      } else {
+      } else if (session === this.draftSession) {
         this.onDraftChangedRefusal({code: DRAFT_CHANGED_ELSEWHERE});
       }
     },
@@ -3529,7 +3553,8 @@ export default {
       // Nor while the date and time card is open: Send is greyed out then, and nothing
       // else in the composer may send past it.
       // Nor while the user is asked which text of the draft to keep (EXO-98514).
-      if (this.scheduling || this.choosingDraftText || (this.scheduleMode && !email)) {
+      // Nor twice: a second press on Enter reaches a button that shows it is loading.
+      if (this.draftSession.sending || this.scheduling || this.choosingDraftText || (this.scheduleMode && !email)) {
         return;
       }
       if (email) {
@@ -3647,7 +3672,7 @@ export default {
         this.$root.$emit('email-sent');
         this.$root.$emit('refresh-email-box');
         // The row and its server copy are already gone.
-        this.closeSent(session);
+        this.closeSent(asked);
       }).catch(error => {
         if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error') || this.onDraftChangedRefusal(error)) {
           return;
@@ -3739,7 +3764,7 @@ export default {
           return this.$emailConnectorMailBoxService.sendDraftUndoable(session.localId, mail);
         });
         this.offerUndoSend(answer);
-        this.closeSent(session);
+        this.closeSent(asked);
         this.$root.$emit('refresh-email-box');
       } catch (error) {
         if (error?.code === 'emailConnector.undoSend.off') {
@@ -3869,7 +3894,7 @@ export default {
           onConfirm: () => {
             if (asked === this.draftSession && generation === asked.generation) {
               this.scheduleEmail(scheduledDate, timeZone, true);
-            } else {
+            } else if (asked === this.draftSession) {
               this.onDraftChangedRefusal({code: DRAFT_CHANGED_ELSEWHERE});
             }
           },
@@ -3896,7 +3921,7 @@ export default {
           0: this.$emailConnectorMailBoxService.formatScheduledDate(scheduled?.scheduledDate || scheduledDate,
             scheduled?.timeZone || timeZone),
         }), 'success');
-        this.closeSent(session);
+        this.closeSent(asked);
         this.$root.$emit('scheduled-emails-changed');
         this.$root.$emit('refresh-email-box');
       } catch (error) {
