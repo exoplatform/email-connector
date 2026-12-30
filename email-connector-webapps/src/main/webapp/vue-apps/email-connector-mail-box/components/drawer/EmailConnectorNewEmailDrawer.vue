@@ -3123,6 +3123,7 @@ export default {
         sendMode: snapshot.sendMode,
       });
       this.draftSession.unsaved = true;
+      this.draftSession.maybeSent = session.maybeSent;
       this.sayFilesNotKept(this.filesOfText(snapshot).map(file => file.name));
     },
     /**
