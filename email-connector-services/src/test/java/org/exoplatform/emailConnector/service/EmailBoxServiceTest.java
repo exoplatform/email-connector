@@ -10617,6 +10617,42 @@ public class EmailBoxServiceTest {
   }
 
   /**
+   * EXO-98514 -- a send the mail server refuses leaves on the draft the very text it was
+   * asked to send, at the revision it named: what its composer recognises as its own
+   * when it sends again, instead of taking it for somebody else's.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aRefusedSendLeavesItsOwnTextOnTheDraftAndASendFromThereGoes() throws Exception {
+    givenAUsableMailbox();
+    when(emailConnectorService.getEmailConnector(anyLong())).thenReturn(emailConnector());
+    givenADraftsFolder();
+    Email stored = storedDraft();
+    stored.setDraftRevision(7L);
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(stored);
+    Email draft = draft("draft-1");
+    draft.setDraftRevision(8L);
+    try (MockedStatic<Transport> transportMock = mockStatic(Transport.class)) {
+      transportMock.when(() -> Transport.send(any(Message.class))).thenThrow(new MessagingException("refused"));
+      assertThrows(RuntimeException.class, () -> emailBoxService.sendDraft(draft, TEST_USER));
+      ArgumentCaptor<Email> written = ArgumentCaptor.forClass(Email.class);
+      verify(emailBoxStorage).saveDraft(written.capture());
+      Email left = written.getValue();
+      assertEquals(8L, left.getDraftRevision());
+      assertEquals(draft.getSubject(), left.getSubject());
+      assertEquals(draft.getContent().getBody(), left.getContent().getBody());
+
+      stored.setDraftRevision(8L);
+      assertThrows(ScheduledSendConflictException.class, () -> emailBoxService.sendDraft(draft, TEST_USER));
+      transportMock.reset();
+      draft.setDraftRevision(9L);
+      emailBoxService.sendDraft(draft, TEST_USER);
+      transportMock.verify(() -> Transport.send(any(Message.class)));
+    }
+  }
+
+  /**
    * EXO-98514 -- a schedule, and a send with an Undo which freezes the draft the same way,
    * made from an older text are refused before the draft is written or frozen.
    *

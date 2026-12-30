@@ -12434,8 +12434,9 @@ public class EmailBoxService {
    * the send.
    * <p>
    * The revision is forced past the stored one when the client did not send a newer
-   * one, which only a request naming no revision reaches ({@link #requireReadAsItStands}). Everywhere else a save carrying a revision the row has already reached is
-   * dropped, and rightly so — it is a late autosave carrying text the user has typed
+   * one, which only a request naming no revision reaches
+   * ({@link #requireReadAsItStands}). Everywhere else a save carrying a revision the
+   * row has already reached is dropped, and rightly so — it is a late autosave carrying text the user has typed
    * past. A send is not that: it is an explicit act, it carries the text on screen at
    * the moment the user pressed the button, and there is nothing newer it could be
    * losing. Letting the guard drop it would mean sending one thing and keeping
