@@ -242,13 +242,9 @@ export default {
         this.email.cc = this.ccEmails.split(',')
           .map(email => ({ address: email.trim() }))
           .filter(email => email.address);
-        this.email.bcc = [
-          ...(this.email.bcc || []),
-          ...this.bccEmails
-            .split(',')
-            .map(email => ({ address: email.trim() }))
-            .filter(email => email.address)
-        ];
+        this.email.bcc = this.bccEmails.split(',')
+          .map(email => ({ address: email.trim() }))
+          .filter(email => email.address);
         if (!this.email.subject) {
           this.$root.$emit('open-no-subject-email-confirm-popup', this.email);
           return;
