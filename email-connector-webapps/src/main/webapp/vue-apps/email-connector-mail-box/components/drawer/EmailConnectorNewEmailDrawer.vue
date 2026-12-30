@@ -506,8 +506,6 @@ function newDraftSession() {
     // The draft was found deleted, or sent elsewhere, since the last click on Send: a send
     // under way does not go out as a new mail.
     gone: false,
-    // Thrown away by the user: an answer still to come keeps nothing of it.
-    discarded: false,
     // The composer's signature at that revision: anything else on screen is the user's
     // writing since.
     readSignature: null,
@@ -2302,9 +2300,9 @@ export default {
       const session = this.draftSession;
       const conflict = session.conflict;
       const snapshot = this.snapshotDraft();
-      session.discarded = true;
       this.emptyComposer();
-      if (!session.localId || conflict?.asking) {
+      // A first save still in flight is about to create the draft: deleted after it.
+      if (!session.localId && !session.pending || conflict?.asking) {
         this.close();
         return;
       }
@@ -2349,14 +2347,18 @@ export default {
         // deleted from there. Read by a save the server does not write, as elsewhere.
         const stored = await service.saveDraft(this.draftPayload(snapshot, session.localId, session.revision + 1), false);
         if (stored && !this.isOwnText(session, stored)) {
-          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed.leftInDrafts'), 'info');
-          return null;
+          throw error;
         }
         session.revision = stored?.draftRevision || session.revision;
         return stored && discard();
       }).then(() => {
         this.$root.$emit('refresh-email-box');
-      }).catch(() => {
+      }).catch(error => {
+        if (error?.code === DRAFT_CHANGED_ELSEWHERE) {
+          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed.leftInDrafts'), 'info');
+          this.$root.$emit('refresh-email-box');
+          return;
+        }
         document.dispatchEvent(new CustomEvent('alert-message', {detail: {
           alertType: 'error',
           alertMessage: this.$t('emailConnector.mailBox.newEmail.drawer.draft.discard.error'),
@@ -2815,9 +2817,6 @@ export default {
      * @returns {boolean} whether to send the save once more
      */
     onDroppedSave(session, snapshot, stored, closing) {
-      if (session.discarded) {
-        return false;
-      }
       const closed = this.isLeft(session);
       const unchanged = snapshot.signature === session.readSignature;
       const outcome = droppedSaveOutcome({
