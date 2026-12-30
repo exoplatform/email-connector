@@ -3360,6 +3360,18 @@ export default {
       }
     },
     /**
+     * Whether the user wrote after the click: the subject, the text and the recipients are
+     * compared, since the name it goes out in may be set by the composer itself.
+     *
+     * @param {object} session - the draft session it was asked in
+     * @param {string} signature - the signature of the text it holds now
+     * @returns {boolean} true when the words are no longer those asked
+     */
+    isTypedSinceAsked(session, signature) {
+      const words = of => JSON.stringify(JSON.parse(of).slice(0, 5));
+      return words(signature) !== words(session.askedSignature);
+    },
+    /**
      * A mail that went: the composer is emptied and closed when it is still on it, and left
      * alone when the user is writing another one. Words typed after the click are not in the
      * mail: they are kept as a new draft.
@@ -3369,10 +3381,7 @@ export default {
      */
     closeSent({session}) {
       const last = session.left || (this.isLeft(session) ? null : this.snapshotDraft());
-      // The subject, the text and the recipients: the name it goes out in may be set by the
-      // composer itself.
-      const words = signature => JSON.stringify(JSON.parse(signature).slice(0, 5));
-      if (last && words(last.signature) !== words(session.askedSignature)) {
+      if (last && this.isTypedSinceAsked(session, last.signature)) {
         this.keepAsNewDraft(session, last);
       }
       session.sending = false;
@@ -4124,7 +4133,7 @@ export default {
         this.finishScheduledEdit(asked);
         return updated;
       } catch (error) {
-        this.onScheduledEditRefused(error, asked);
+        await this.onScheduledEditRefused(error, asked);
         return null;
       } finally {
         this.releaseScheduledEdit(asked);
@@ -4134,14 +4143,14 @@ export default {
      * What the user asks of the scheduled mail on screen, taken at the click: the answer is
      * for that mail, whatever the composer shows by the time it comes (EXO-98514).
      *
-     * @returns {object} {session, signature, snapshot, uploads}: the text on screen, the
-     *          snapshot of the edits, null when there is none, and the names of the files added
+     * @returns {object} {session, snapshot, uploads}: the snapshot of the edits, null when
+     *          there is none, and the names of the files added
      */
     askScheduledEdit() {
       this.loading = true;
+      this.draftSession.askedSignature = this.composeSignature();
       return {
         session: this.draftSession,
-        signature: this.composeSignature(),
         snapshot: this.scheduledChanged ? this.snapshotDraft() : null,
         uploads: this.attachments.filter(attachment => attachment.uploadId).map(attachment => attachment.name),
       };
@@ -4189,7 +4198,7 @@ export default {
         }
         this.finishScheduledEdit(asked);
       } catch (error) {
-        this.onScheduledEditRefused(error, asked);
+        await this.onScheduledEditRefused(error, asked);
       } finally {
         this.releaseScheduledEdit(asked);
       }
@@ -4213,7 +4222,7 @@ export default {
         asked.snapshot = null;
         return true;
       } catch (error) {
-        this.onScheduledEditRefused(error, asked);
+        await this.onScheduledEditRefused(error, asked);
         this.releaseScheduledEdit(asked);
         return false;
       }
@@ -4244,8 +4253,8 @@ export default {
      * @param {object} asked - what was asked (askScheduledEdit)
      * @returns {void}
      */
-    keepTypedSinceAsked({session, signature}) {
-      if (!this.isLeft(session) && this.composeSignature() !== signature) {
+    keepTypedSinceAsked({session}) {
+      if (!this.isLeft(session) && this.isTypedSinceAsked(session, this.composeSignature())) {
         this.keepAsNewDraft(session, this.snapshotDraft());
       }
     },
