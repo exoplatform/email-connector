@@ -18,6 +18,8 @@ package org.exoplatform.emailConnector.model;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -64,4 +66,9 @@ public class ScheduledEmail {
   // the draft records it, null when it never said; checked against the owner's consent
   // again when it is sent.
   private String               sendMode;
+
+  // The revision its content now stands at, answered to an update only: the composer still
+  // open on it writes from there (EXO-98514).
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private Long                 draftRevision;
 }

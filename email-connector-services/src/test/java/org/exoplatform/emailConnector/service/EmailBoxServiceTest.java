@@ -10666,6 +10666,7 @@ public class EmailBoxServiceTest {
       assertEquals(8L, left.getDraftRevision());
       assertEquals(draft.getSubject(), left.getSubject());
       assertEquals(draft.getContent().getBody(), left.getContent().getBody());
+      verify(senderLogoWebSocketService).draftChanged(eq(TEST_USER), eq("draft-1"), anyLong());
 
       stored.setDraftRevision(8L);
       assertThrows(ScheduledSendConflictException.class, () -> emailBoxService.sendDraft(draft, TEST_USER));
@@ -18342,6 +18343,35 @@ public class EmailBoxServiceTest {
     assertEquals(3L, written.getValue().getDraftRevision(), "forced past the stored revision");
     assertEquals(DraftState.LOCAL_ONLY, written.getValue().getDraftState());
     verify(emailScheduledSendStorage, never()).cancel(anyString(), anyString());
+  }
+
+  /**
+   * EXO-98514 -- an edit of a scheduled mail made from an older text than the one it has is
+   * refused before the schedule row is taken or anything is written; made from that text,
+   * it is written.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void anEditOfAScheduledDraftMadeFromAnOlderTextWritesNothing() throws Exception {
+    givenAUsableMailbox();
+    Email stored = storedDraft();
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(stored);
+    EmailBoxService.ScheduleTaker taker = mock(EmailBoxService.ScheduleTaker.class);
+    Email edited = draft("draft-1");
+    edited.setDraftRevision(stored.getDraftRevision());
+
+    assertEquals(ScheduledSendConflictException.CHANGED_ELSEWHERE,
+                 assertThrows(ScheduledSendConflictException.class,
+                              () -> emailBoxService.updateScheduledDraft(edited, List.of(7L), TEST_USER, taker)).getMessage());
+    verify(taker, never()).take();
+    verify(emailBoxStorage, never()).removeDraftAttachment(anyString(), anyString(), anyLong());
+    verify(emailBoxStorage, never()).saveDraft(any(Email.class));
+
+    edited.setDraftRevision(stored.getDraftRevision() + 1);
+    emailBoxService.updateScheduledDraft(edited, null, TEST_USER, taker);
+    verify(taker).take();
+    verify(emailBoxStorage).saveDraft(any(Email.class));
   }
 
   /**

@@ -12320,6 +12320,8 @@ public class EmailBoxService {
         // Nothing has been removed, here or on the server. Put the claim back down at
         // exactly the state the row was in and let the composer report the refusal.
         emailBoxStorage.updateDraftState(username, draftLocalId, stateBeforeSend);
+        // The text stays on the draft, whose revision moved: the user's other pages too.
+        tellDraftChanged(username, emailBoxStorage.getDraftByLocalId(username, draftLocalId));
         throw e;
       }
       sent = true;
@@ -13140,6 +13142,7 @@ public class EmailBoxService {
       // owner's consent while the writer is here to be told; checked again when it goes.
       String sendMode = draftSendModeAfterSave(draft, stored);
       resolveSendIdentity(username, stored.getSendDelegationId(), sendMode);
+      requireReadAsItStands(draft, stored);
       // The schedule row first: past this line no dispatcher can claim the mail until
       // the edit is committed, and a refusal here has written nothing.
       takeSchedule.take();

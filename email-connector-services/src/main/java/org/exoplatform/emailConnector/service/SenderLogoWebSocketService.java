@@ -174,8 +174,8 @@ public class SenderLogoWebSocketService {
         continuationService.sendMessage(username, COMETD_CHANNEL, frame);
       }
     } catch (Exception e) {
-      // The transport may not be up, or the user just left: the next load shows the logo.
-      LOG.debug("Could not tell user {} about a sender logo", username, e);
+      // The transport may not be up, or the user just left: the next load reads it.
+      LOG.debug("Could not send a frame to the pages of user {}", username, e);
     }
   }
 }
