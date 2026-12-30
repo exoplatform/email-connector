@@ -506,6 +506,8 @@ function newDraftSession() {
     // The draft was found deleted, or sent elsewhere, since the last click on Send: a send
     // under way does not go out as a new mail.
     gone: false,
+    // The same, until the user says to send its text as a new mail (askWhenGone).
+    maybeSent: false,
     // The composer's signature at that revision: anything else on screen is the user's
     // writing since.
     readSignature: null,
@@ -2767,6 +2769,7 @@ export default {
         // next save writes them as a new draft of their own, which is the only honest
         // answer when the two versions can no longer be reconciled.
         session.gone = !!session.localId;
+        session.maybeSent = session.maybeSent || session.gone;
         session.localId = null;
         session.state = null;
         if (session.conflict?.asking) {
@@ -3597,6 +3600,41 @@ export default {
       }
     },
     /**
+     * Asks before a text goes out as a new mail when its draft was found gone: sent from
+     * another window, it would reach its recipients twice (EXO-98514). Asked until the user
+     * says yes, the text being stored as a new draft meanwhile included.
+     *
+     * @param {string} okLabel - the key of the button that goes on
+     * @param {Function} goOn - what the user asked for, run again on their yes
+     * @returns {boolean} true when the question is asked, and nothing may go yet
+     */
+    askWhenGone(okLabel, goOn) {
+      const session = this.draftSession;
+      if (!session.maybeSent) {
+        return false;
+      }
+      const generation = session.generation;
+      // Once the no-subject question, which is the same popup, has closed: it does so in the
+      // ticks after its answer.
+      setTimeout(() => this.$root.$emit('open-no-subject-email-confirm-popup', null, {
+        title: this.$t('emailConnector.mailBox.newEmail.drawer.draft.maybeSent.title'),
+        message: this.$t('emailConnector.mailBox.newEmail.drawer.draft.maybeSent.message'),
+        okLabel: this.$t(okLabel),
+        onConfirm: () => {
+          if (this.isLeft(session)) {
+            return;
+          }
+          if (generation === session.generation) {
+            session.maybeSent = false;
+            goOn();
+          } else {
+            this.onDraftChangedRefusal({code: DRAFT_CHANGED_ELSEWHERE});
+          }
+        },
+      }));
+      return true;
+    },
+    /**
      * Sends what the composer holds, or re-sends the payload the no-subject
      * confirmation handed back. Nothing is sent from the composer while its schedule
      * card is open (EXO-90434).
@@ -3637,6 +3675,9 @@ export default {
           this.$root.$emit('open-no-subject-email-confirm-popup', this.email);
           return;
         }
+      }
+      if (this.askWhenGone('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.button.send', () => this.sendEmail(this.email))) {
+        return;
       }
       // What the composer shows is what goes, whichever path built the payload: the
       // server reads a missing value as "no" (EXO-90435).
@@ -3963,6 +4004,11 @@ export default {
       }
       if (this.storingImages || this.attachments.some(attachment => attachment.uploading || (attachment.uploadId && !attachment.stored))) {
         this.$root.$emit('alert-message', this.$t('emailConnector.scheduled.attachmentsNotStored'), 'warning');
+        return;
+      }
+      if (this.askWhenGone('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.button.schedule',
+        () => this.scheduleEmail(scheduledDate, timeZone, true))) {
+        this.scheduleMode = false;
         return;
       }
       this.scheduling = true;
