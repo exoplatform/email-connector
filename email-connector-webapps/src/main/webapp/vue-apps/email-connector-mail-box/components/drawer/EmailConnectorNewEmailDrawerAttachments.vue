@@ -126,6 +126,11 @@ export default {
       type: String,
       default: null,
     },
+    // The composer's draft session, taken when a file is picked: the message it is for
+    draftSession: {
+      type: Object,
+      default: null,
+    },
   },
   data() {
     return {
@@ -307,6 +312,8 @@ export default {
       }
     },
     async addFromDriveDocument(doc) {
+      // Taken before the download: another message may be open once the file is up
+      const session = this.draftSession;
       const entry = this.pushPending(doc.title || doc.name, doc.mimetype || doc.mimeType, doc.size, doc);
       try {
         const downloadUrl = doc.downloadUrl
@@ -317,7 +324,7 @@ export default {
         }
         const blob = await response.blob();
         const file = new File([blob], entry.name, { type: entry.mimeType || blob.type });
-        await this.uploadFile(file, entry);
+        await this.uploadFile(file, entry, session);
       } catch (e) {
         this.failPending(entry);
       }
@@ -333,7 +340,7 @@ export default {
           return;
         }
         const entry = this.pushPending(file.name, file.type, file.size, null);
-        this.uploadFile(file, entry).catch(() => this.failPending(entry));
+        this.uploadFile(file, entry, this.draftSession).catch(() => this.failPending(entry));
       });
     },
     // Uploads a File to the commons upload service and, as soon as it has an upload
@@ -344,7 +351,7 @@ export default {
     // is what the Send button reads to stay disabled, and a file that has reached the
     // commons upload but not yet the draft is exactly as unsendable as one still going
     // up. The user is told a file is on its way, and it is.
-    async uploadFile(file, entry) {
+    async uploadFile(file, entry, session) {
       const uploadId = this.$uploadService.generateRandomId();
       const resolvedId = await this.$uploadService.upload(file, uploadId);
       if (!resolvedId) {
@@ -352,7 +359,7 @@ export default {
       }
       entry.uploadId = resolvedId;
       if (this.persist) {
-        const stored = await this.persist(entry);
+        const stored = await this.persist(entry, session);
         if (stored) {
           // From here the file belongs to the draft, not to this session. Its own id
           // is how it is downloaded and removed; the upload id is dropped because the

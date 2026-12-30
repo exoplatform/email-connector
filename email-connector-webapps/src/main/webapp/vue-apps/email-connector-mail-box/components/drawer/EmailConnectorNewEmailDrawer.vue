@@ -182,7 +182,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :active="newEmailDrawer"
         :persist="persistAttachment"
         :unpersist="unpersistAttachment"
-        :draft-local-id="draftSession.localId" />
+        :draft-local-id="draftSession.localId"
+        :draft-session="draftSession" />
       <!-- The read receipt this mail asks for (EXO-90435), said where the user sees it
            before sending, and removable right here as well as from More options. -->
       <!-- Never in the owner's name (EXO-90583): the receipt would come back to them. -->
@@ -1473,7 +1474,7 @@ export default {
           name: file.name || 'image',
           mimeType: file.type,
           size: file.size,
-        });
+        }, session);
         const editor = this.$refs.emailContent && this.$refs.emailContent.editor;
         if (!stored || !stored.id || !editor || session !== this.draftSession) {
           return;
@@ -1861,7 +1862,6 @@ export default {
         this.to = this.toRecipients(prefill?.to || []);
         this.cc = [];
         this.bcc = [];
-        this.email.bcc = [];
         this.email.mailHeaderId = null;
         return;
       }
@@ -2294,15 +2294,16 @@ export default {
      * paperclip would sit unsaved until the one after it.
      *
      * @param {object} entry - the uploaded attachment, carrying its upload id
+     * @param {object} session - the draft session the file was picked for
      * @returns {Promise} resolves with the stored attachment, or rejects
      */
-    async persistAttachment(entry) {
+    async persistAttachment(entry, session) {
       if (this.scheduledEdit) {
         // Kept as the upload it is: the scheduled mail takes it with its update.
         return null;
       }
-      const session = this.draftSession;
-      if (!session.localId) {
+      // Not for another message: forceDraft saves what the composer shows into the session
+      if (session === this.draftSession && !session.localId) {
         await this.forceDraft(session);
       }
       if (!session.localId || session !== this.draftSession) {
@@ -3226,7 +3227,7 @@ export default {
       const session = this.draftSession;
       await this.forceDraft(session);
       this.savedSignature = this.composeSignature();
-      await Promise.all(uploads.map(upload => this.persistAttachment(upload)
+      await Promise.all(uploads.map(upload => this.persistAttachment(upload, session)
         .then(stored => {
           if (stored) {
             upload.id = stored.id;

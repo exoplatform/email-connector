@@ -33,10 +33,12 @@ const OPEN_ERROR_KEY = 'emailConnector.application.openError';
 let lastOpening = Promise.resolve();
 
 /**
- * Loads an application's modules, then has the caller open it. Each call loads at
- * once, so that a load that never answers holds no later call; only the openings
- * run one after the other, so that one asked while the application loads reaches it
- * once it is there. One that fails shows an error and leaves the next to load again.
+ * Loads an application's modules, then has the caller open it. Each call asks for its
+ * modules at once, so that a module load that never answers holds no later call. The
+ * openings run one after the other: one asked while the application loads reaches it
+ * once it is there, and one that waits on what it reads itself, its translations or a
+ * file, holds the next ones until that answers. One that fails shows an error and
+ * leaves the next to load again.
  *
  * @param {Array} modules the names of the application's modules
  * @param {Function} onLoaded called with the platform i18n loader, then the loaded
