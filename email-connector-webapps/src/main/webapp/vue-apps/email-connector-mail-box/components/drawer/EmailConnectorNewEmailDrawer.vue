@@ -2302,7 +2302,8 @@ export default {
      * leave behind a draft of a reply they only glanced at.
      *
      * Whatever the editor made of the prefill is still the draft's starting point,
-     * not an edit of it. The flag keeps the echo from starting a save, and the
+     * not an edit of it -- the body alone: a subject or a recipient typed while the
+     * editor was starting is the user's, and stays to be saved (EXO-98514). The flag keeps the echo from starting a save, and the
      * re-stamp records what is now really on screen as the thing to compare against.
      *
      * A macrotask rather than $nextTick, and this is the whole reason it is one: the
@@ -2323,9 +2324,9 @@ export default {
       setTimeout(() => {
         this.editorEchoing = false;
         if (this.newEmailDrawer && session === this.draftSession) {
-          this.savedSignature = this.composeSignature();
+          this.savedSignature = this.withShownBody(this.savedSignature);
           if (!session.conflict?.asking) {
-            session.readSignature = this.savedSignature;
+            session.readSignature = this.withShownBody(session.readSignature);
           }
           const editor = this.$refs.emailContent?.editor;
           const taken = !!this.quoteSource && !!editor;
@@ -2988,7 +2989,8 @@ export default {
     },
     /**
      * A single string standing for everything a draft is made of, so "has this
-     * changed" is one comparison rather than a scattering of dirty flags.
+     * changed" is one comparison rather than a scattering of dirty flags. The body is its
+     * second part (withShownBody).
      *
      * @returns {string} the composed state's signature
      */
@@ -3002,6 +3004,21 @@ export default {
         !!this.readReceiptRequested,
         this.draftSendMode(),
       ]);
+    },
+    /**
+     * A signature whose body is the one on screen, its other parts left as they were.
+     *
+     * @param {string} signature - a composed state's signature, null for none yet
+     * @returns {string} the signature, that of the screen when there was none
+     */
+    withShownBody(signature) {
+      const shown = this.composeSignature();
+      if (!signature) {
+        return shown;
+      }
+      const parts = JSON.parse(signature);
+      parts[1] = JSON.parse(shown)[1];
+      return JSON.stringify(parts);
     },
     /**
      * Forgets the draft this composer session was writing, by starting a session.
