@@ -875,8 +875,8 @@ export default {
       // open the drawer but not put the thing in the message, so the user was
       // left to paste it themselves. The fields are already here and already
       // bound; they were simply never filled from a prefill.
-      if (!email && prefill?.subject) {
-        this.email.subject = prefill.subject;
+      if (!email) {
+        this.email.subject = prefill?.subject || '';
       }
       if (email) {
         this.seedAnsweredBody(email, forward, signature);
@@ -1014,7 +1014,7 @@ export default {
       const opening = prefill?.body || '';
       if (signature) {
         this.email.content.body = opening ? `${opening}<br><br>${signature}` : `<br><br>${signature}`;
-      } else if (opening) {
+      } else {
         this.email.content.body = opening;
       }
     },
@@ -1846,8 +1846,9 @@ export default {
     },
     /**
      * Fills To and Cc for the way the composer was opened: a new mail takes the
-     * prefill hand-off, a reply answers the sender (everyone, on reply-all), and
-     * a forward addresses nobody — the user chooses.
+     * prefill hand-off and nothing the composer held before, a reply answers the
+     * sender (everyone, on reply-all), and a forward addresses nobody — the user
+     * chooses.
      *
      * @param {object} email - the message being replied to or forwarded, if any
      * @param {boolean} forward - whether this is a forward
@@ -1857,9 +1858,11 @@ export default {
      */
     seedRecipients(email, forward, replyAll, prefill) {
       if (!email) {
-        if (prefill?.to?.length) {
-          this.to = this.toRecipients(prefill.to);
-        }
+        this.to = this.toRecipients(prefill?.to || []);
+        this.cc = [];
+        this.bcc = [];
+        this.email.bcc = [];
+        this.email.mailHeaderId = null;
         return;
       }
       if (forward) {

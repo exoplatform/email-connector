@@ -93,9 +93,28 @@
     </module>
   </portlet>
 
+  <!-- What the mailbox needs on every page: its quick action, its opening events, the
+       ?openEmailBox link and its editor extensions. In QuickActionsGrp, so the name
+       holds "QuickActionExtension". The app itself, below, is loaded at the first
+       opening. -->
+  <module>
+    <name>emailConnectorMailOpenerQuickActionExtension</name>
+    <load-group>QuickActionsGrp</load-group>
+    <script>
+      <minify>false</minify>
+      <path>/js/emailConnectorMailBoxExtension.bundle.js</path>
+    </script>
+    <depends>
+      <module>vue</module>
+    </depends>
+    <depends>
+      <module>extensionRegistry</module>
+    </depends>
+  </module>
+
+  <!-- The mailbox app. No load-group: a file of its own, fetched when first required. -->
   <module>
     <name>emailConnectorQuickActionExtension</name>
-    <load-group>QuickActionsGrp</load-group>
     <script>
       <minify>false</minify>
       <path>/js/emailConnectorMailBox.bundle.js</path>
@@ -125,14 +144,33 @@
 	<depends>
       <module>categoryVueComponents</module>
     </depends>
+    <depends>
+      <module>emailConnectorMailOpenerQuickActionExtension</module>
+    </depends>
   </module>
 
-  <!-- The Contacts quick-action drawer: a sibling app to the mailbox, in the
-       same QuickActionsGrp so its extension registers with the "+" menu. The
-       app itself only mounts on first click. -->
+  <!-- The Contacts quick action and its opening event, in the same QuickActionsGrp
+       so its extension registers with the "+" menu: what every page holds of the
+       contacts app. -->
+  <module>
+    <name>emailConnectorContactsOpenerQuickActionExtension</name>
+    <load-group>QuickActionsGrp</load-group>
+    <script>
+      <minify>false</minify>
+      <path>/js/emailConnectorContactsExtension.bundle.js</path>
+    </script>
+    <depends>
+      <module>vue</module>
+    </depends>
+    <depends>
+      <module>extensionRegistry</module>
+    </depends>
+  </module>
+
+  <!-- The Contacts quick-action drawer: a sibling app to the mailbox, loaded and
+       mounted on first use. No load-group, as the mailbox app. -->
   <module>
     <name>emailConnectorContactsQuickActionExtension</name>
-    <load-group>QuickActionsGrp</load-group>
     <script>
       <minify>false</minify>
       <path>/js/emailConnectorContacts.bundle.js</path>
@@ -159,12 +197,13 @@
       <module>imageCropper</module>
     </depends>
     <!-- The platform's own QR library, which draws the take-away code on a
-         contact card. Declared even though the dialog requires it on demand:
-         requirejs only knows a shared module on a page where something depends
-         on it, so without this the require resolved to nothing and the dialog
-         opened empty. -->
+         contact card: loaded with the app, and required by the dialog that
+         draws the code. -->
     <depends>
       <module>qrcode</module>
+    </depends>
+    <depends>
+      <module>emailConnectorContactsOpenerQuickActionExtension</module>
     </depends>
   </module>
 
@@ -209,6 +248,10 @@
     </depends>
     <depends>
       <module>extensionRegistry</module>
+    </depends>
+    <!-- Its notifications call $emailConnectorCommonService -->
+    <depends>
+      <module>emailConnectorCommon</module>
     </depends>
   </module>
 
@@ -255,6 +298,20 @@
       <path>/js/emailConnectorChatActionExtension.bundle.js</path>
     </script>
     <depends>
+      <module>extensionRegistry</module>
+    </depends>
+  </module>
+
+  <!-- The drawers of those two actions, loaded at the first one the user picks. They
+       reuse the contacts app, a dependency, and their name must not hold
+       "ChatActionExtension": nothing runs them but those actions. -->
+  <module>
+    <name>emailConnectorChatContactDrawers</name>
+    <script>
+      <minify>false</minify>
+      <path>/js/emailConnectorChatContactDrawers.bundle.js</path>
+    </script>
+    <depends>
       <module>vue</module>
     </depends>
     <depends>
@@ -267,12 +324,7 @@
       <module>commonVueComponents</module>
     </depends>
     <depends>
-      <module>extensionRegistry</module>
-    </depends>
-    <!-- The platform's profile-picture cropper: the contact form drawer this
-         bundle carries renders <image-crop-drawer>, same as in the contacts app. -->
-    <depends>
-      <module>imageCropper</module>
+      <module>emailConnectorContactsQuickActionExtension</module>
     </depends>
   </module>
 
@@ -358,8 +410,7 @@
     <depends>
       <module>extensionRegistry</module>
     </depends>
-    <!-- Required lazily as SHARED/eXoVueI18n from init(): requirejs only knows a
-         shared module on a page where something depends on it. -->
+    <!-- Required lazily as SHARED/eXoVueI18n from init() -->
     <depends>
       <module>eXoVueI18n</module>
     </depends>
@@ -377,8 +428,7 @@
     <script>
       <path>/js/emailConnectorContentLinkExtension.bundle.js</path>
     </script>
-    <!-- Required lazily as SHARED/eXoVueI18n, for the alert: requirejs only knows a
-         shared module on a page where something depends on it. -->
+    <!-- Required lazily as SHARED/eXoVueI18n, for the alert -->
     <depends>
       <module>eXoVueI18n</module>
     </depends>

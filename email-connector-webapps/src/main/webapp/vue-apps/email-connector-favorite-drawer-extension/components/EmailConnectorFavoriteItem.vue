@@ -125,7 +125,7 @@ export default {
       }
       // The mailbox owns the reader, so it is asked to open the conversation rather
       // than this drawer rendering a second, lesser copy of it.
-      window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-email-box-mail', {
           // The folder with the UID: a favorite may be filed in any folder, and a UID
           // names a message within its own folder only.

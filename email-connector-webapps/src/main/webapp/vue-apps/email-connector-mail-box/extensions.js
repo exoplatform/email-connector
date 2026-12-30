@@ -15,22 +15,42 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// The actions of a received attachment are themselves extensions, so that another
-// add-on contributes one without this app knowing about it. Registered here rather
-// than by the menu component: they exist as soon as the app is loaded, and other
-// add-ons can look the point up before any mail is opened.
-import './js/EmailConnectorAttachmentActions.js';
+// What the mailbox needs on every page: its quick action, its opening events, the
+// ?openEmailBox link and its editor extensions. The app itself is loaded at the
+// first opening.
 import { searchFromUrl } from './js/EmailConnectorMailBoxSearchCriteria.js';
+import { loadApplication } from '../email-connector-common/js/EmailConnectorLazyLoading.js';
 
 extensionRegistry.registerExtension('QuickAction', 'Extension', {
   id: 'email',
   icon: 'fa-envelope',
   name: 'quickActions.email.name',
   description: 'quickActions.email.description',
-  click: () => {
-    window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n));
-  },
+  click: () => openMailBox(),
 });
+
+/**
+ * Loads the mailbox app, then hands the platform's i18n loader to the caller: the
+ * one way in, for the openings below and for those that mount the composer
+ * themselves (the contact card, the Documents file menu).
+ *
+ * @param {Function} onLoaded called with the i18n loader, returns a promise resolved
+ *        once what it opens is on the page
+ * @returns {void}
+ */
+export function loadMailBox(onLoaded) {
+  loadApplication(['PORTLET/email-connector/EmailConnectorUserSetting', 'SHARED/emailConnectorQuickActionExtension'], onLoaded);
+}
+
+/**
+ * Opens the mailbox, loading it first when it is not on the page yet.
+ *
+ * @param {Object} [opening] what to open it on; absent for the mailbox alone
+ * @returns {void}
+ */
+function openMailBox(opening) {
+  loadMailBox(exoi18n => initConnectorsMailBox(exoi18n, opening));
+}
 
 /*
  * Whether the Documents add-on is deployed. The whole picker (paperclip + drawer)
@@ -155,9 +175,9 @@ extensionRegistry.registerExtension('RichEditor', 'ckeditor-extensions-email', {
  * the same without knowing how this app is mounted.
  *
  * The reader is the mailbox's own — the conversation, its attachments and its replies —
- * rather than a second, poorer copy of it living elsewhere. It costs nothing on a page
+ * rather than a second, poorer copy of it living elsewhere. It costs little on a page
  * where nobody opens a mail: this listener is all that is loaded, and the app itself is
- * only built on the first open, exactly like the quick action.
+ * only loaded and built on the first open, exactly like the quick action.
  *
  * detail: {mailRemoteId} — the IMAP UID of the message to open.
  */
@@ -167,7 +187,7 @@ document.addEventListener('open-email-box-mail', event => {
   // cache at all -- both of which the mailbox knows how to handle, and neither of
   // which the caller should have to.
   const opening = event?.detail || {};
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, opening));
+  openMailBox(opening);
 });
 
 /*
@@ -182,7 +202,7 @@ document.addEventListener('open-email-box-mail', event => {
  */
 document.addEventListener('open-email-box-search', event => {
   const searchTerm = event?.detail?.term;
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {searchTerm}));
+  openMailBox({searchTerm});
 });
 
 /*
@@ -191,7 +211,7 @@ document.addEventListener('open-email-box-search', event => {
  * mounted in this app, without opening the mailbox behind it.
  */
 document.addEventListener('open-email-forwarding', () => {
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {forwarding: true}));
+  openMailBox({forwarding: true});
 });
 
 /*
@@ -201,7 +221,7 @@ document.addEventListener('open-email-forwarding', () => {
  * invitation is listed first, mounted in this app, without opening the mailbox behind it.
  */
 document.addEventListener('open-email-shared-with-me', () => {
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {sharedWithMe: true}));
+  openMailBox({sharedWithMe: true});
 });
 
 /*
@@ -215,7 +235,7 @@ document.addEventListener('open-email-shared-with-me', () => {
  */
 document.addEventListener('open-email-box-folder', event => {
   const folder = event?.detail?.folder;
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, {folder}));
+  openMailBox({folder});
 });
 
 /*
@@ -227,7 +247,7 @@ document.addEventListener('open-email-box-folder', event => {
  */
 document.addEventListener('open-email-box-mailbox', event => {
   const mailbox = event?.detail?.mailbox;
-  window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, mailbox ? {mailbox: String(mailbox)} : null));
+  openMailBox(mailbox ? {mailbox: String(mailbox)} : null);
 });
 
 /**
@@ -286,7 +306,7 @@ if (document.readyState === 'complete' || document.readyState === 'interactive')
       // an assistant scheduled (EXO-91996).
       opening.folder = urlParams.get('folder');
     }
-    window.require(['SHARED/eXoVueI18n', 'PORTLET/email-connector/EmailConnectorUserSetting'], exoi18n => initConnectorsMailBox(exoi18n, opening));
+    openMailBox(opening);
   }
 }
 
@@ -296,7 +316,10 @@ async function initConnectorsMailBox(exoi18n, opening) {
     const parent = document.createElement('div');
     parent.id = appId;
     document.querySelector('#vuetify-apps').appendChild(parent);
-    await initConnectorsDrawerApp(appId, exoi18n, eXo.env.portal.maxFileSize);
+    await initConnectorsDrawerApp(appId, exoi18n, eXo.env.portal.maxFileSize).catch(error => {
+      parent.remove();
+      throw error;
+    });
   }
   // No payload simply means "just open the mailbox", which is what the quick action
   // does; a payload says what to open it on.
@@ -310,15 +333,14 @@ function initConnectorsDrawerApp(appId, exoi18n) {
     `/email-connector/i18n/locale.portlet.emailConnector.emailConnectorMailBox?lang=${lang}`
   ];
   //const url = '';
-  return new Promise(resolve => exoi18n.loadLanguageAsync(lang, urls)
-    .then(i18n => Vue.createApp({
+  return exoi18n.loadLanguageAsync(lang, urls)
+    .then(i18n => new Promise(resolve => Vue.createApp({
       template: `
         <email-connector-mail-box-app
           id="${appId}"
           />
       `,
       mounted() {
-        document.dispatchEvent(new CustomEvent('hideTopBarLoading'));
         resolve();
       },
       vuetify: Vue.prototype.vuetifyOptions,

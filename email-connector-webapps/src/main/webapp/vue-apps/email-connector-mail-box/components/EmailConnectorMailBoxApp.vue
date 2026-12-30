@@ -114,6 +114,7 @@ export default {
     document.removeEventListener('quick-action-mailBox-drawer', this.openDrawer);
     document.removeEventListener('open-email-compose-with-attachment', this.openComposeWithAttachment);
     document.removeEventListener('open-email-composer', this.openComposer);
+    window.clearTimeout(this.attachmentTimer);
   },
   methods: {
     openDrawer(event) {
@@ -185,7 +186,8 @@ export default {
     // open a NEW email pre-seeded with a document as an attachment. Same connected
     // gate as openDrawer; once the compose drawer is open its attachments component
     // becomes active, so we seed via the existing 'attachment-added' DOM event (the
-    // very path the CKEditor picker uses) on the next tick.
+    // very path the CKEditor picker uses) after a short delay. An opening that follows
+    // cancels the file still to be added: the message holds the last one asked.
     openComposeWithAttachment(event) {
       const attachment = event?.detail?.attachment;
       this.$emailConnectorCommonService.getUserEmailSetting().then(userEmailSetting => {
@@ -194,11 +196,12 @@ export default {
           this.offerConnection(() => this.openComposeWithAttachment(event));
           return;
         }
+        window.clearTimeout(this.attachmentTimer);
         this.$root.$emit('open-new-email-drawer');
         if (attachment) {
-          this.$nextTick(() => setTimeout(() => document.dispatchEvent(new CustomEvent('attachment-added', {
+          this.attachmentTimer = window.setTimeout(() => document.dispatchEvent(new CustomEvent('attachment-added', {
             detail: { attachment },
-          })), 400));
+          })), 400);
         }
       });
     },
@@ -214,6 +217,7 @@ export default {
           this.offerConnection(() => this.openComposer(event));
           return;
         }
+        window.clearTimeout(this.attachmentTimer);
         this.$root.$emit('open-new-email-drawer', null, false, false, prefill);
       });
     },

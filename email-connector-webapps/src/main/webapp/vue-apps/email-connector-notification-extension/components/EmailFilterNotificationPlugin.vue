@@ -129,7 +129,7 @@ export default {
       const event = mailRemoteId
         ? new CustomEvent('open-email-box-mail', { detail: { mailRemoteId, folder: 'INBOX' } })
         : new CustomEvent('open-email-box-folder', { detail: { folder: this.parameters.MAIL_FOLDER || 'INBOX' } });
-      window.require(['SHARED/emailConnectorQuickActionExtension'], () => document.dispatchEvent(event));
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () => document.dispatchEvent(event));
     },
   },
 };

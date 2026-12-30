@@ -2668,7 +2668,7 @@ export function addAttachmentToContacts(attachment, messages = {}) {
     // The listener lives in a QuickActionsGrp module a page may have defined
     // without executing — require it first, or the first click's event lands
     // on nobody (the favorites item and the profile action learned the same).
-    new Promise(resolve => window.require(['SHARED/emailConnectorContactsQuickActionExtension'], () => {
+    new Promise(resolve => window.require(['SHARED/emailConnectorContactsOpenerQuickActionExtension'], () => {
       document.dispatchEvent(new CustomEvent('open-contacts-drawer', {detail: {prefill}}));
       resolve();
     }))

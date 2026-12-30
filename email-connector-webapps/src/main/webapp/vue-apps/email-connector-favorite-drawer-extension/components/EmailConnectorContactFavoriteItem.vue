@@ -135,7 +135,7 @@ export default {
       }
       // The contacts app owns the card, so it is asked to open its drawer on this
       // contact rather than this drawer rendering a second, lesser copy of it.
-      window.require(['SHARED/emailConnectorContactsQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorContactsOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-contacts-drawer', {
           detail: {contactId: this.id},
         })));

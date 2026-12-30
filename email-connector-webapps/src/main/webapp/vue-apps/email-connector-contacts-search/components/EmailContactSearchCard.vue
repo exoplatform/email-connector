@@ -168,7 +168,7 @@ export default {
      * @returns {void}
      */
     open() {
-      window.require(['SHARED/emailConnectorContactsQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorContactsOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-contacts-drawer', {
           detail: {contactId: this.contact.id},
         })));

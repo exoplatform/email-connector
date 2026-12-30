@@ -15,16 +15,17 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// The Contacts quick action: a sibling drawer app to the mailbox, built lazily
-// into #vuetify-apps on first click, exactly the mailbox's own shape.
+// The Contacts quick action: a sibling drawer app to the mailbox, loaded and built
+// into #vuetify-apps on first click, exactly the mailbox's own shape. This file is
+// what every page holds of it.
+import { loadApplication } from '../email-connector-common/js/EmailConnectorLazyLoading.js';
+
 extensionRegistry.registerExtension('QuickAction', 'Extension', {
   id: 'contacts',
   icon: 'fa-address-book',
   name: 'quickActions.contacts.name',
   description: 'quickActions.contacts.description',
-  click: () => {
-    window.require(['SHARED/eXoVueI18n'], exoi18n => initContactsDrawer(exoi18n));
-  },
+  click: () => openContacts(),
 });
 
 /*
@@ -34,9 +35,19 @@ extensionRegistry.registerExtension('QuickAction', 'Extension', {
  * drawer sends it so a starred contact opens straight onto its card.
  */
 document.addEventListener('open-contacts-drawer', event => {
-  const opening = event?.detail || {};
-  window.require(['SHARED/eXoVueI18n'], exoi18n => initContactsDrawer(exoi18n, opening));
+  openContacts(event?.detail || {});
 });
+
+/**
+ * Opens the Contacts drawer, loading the app first when it is not on the page yet.
+ *
+ * @param {object} [opening] - what to open the drawer on
+ * @returns {void}
+ */
+function openContacts(opening) {
+  loadApplication(['SHARED/emailConnectorContactsQuickActionExtension'],
+    exoi18n => initContactsDrawer(exoi18n, opening));
+}
 
 /**
  * Mounts the contacts app on first use, then asks it to open its drawer.
@@ -51,7 +62,10 @@ async function initContactsDrawer(exoi18n, opening) {
     const parent = document.createElement('div');
     parent.id = appId;
     document.querySelector('#vuetify-apps').appendChild(parent);
-    await initContactsDrawerApp(appId, exoi18n);
+    await initContactsDrawerApp(appId, exoi18n).catch(error => {
+      parent.remove();
+      throw error;
+    });
   }
   document.dispatchEvent(new CustomEvent('quick-action-contacts-drawer', {detail: opening || {}}));
 }
@@ -69,15 +83,14 @@ function initContactsDrawerApp(appId, exoi18n) {
   const urls = [
     `/email-connector/i18n/locale.portlet.emailConnector.emailConnectorContacts?lang=${lang}`
   ];
-  return new Promise(resolve => exoi18n.loadLanguageAsync(lang, urls)
-    .then(i18n => Vue.createApp({
+  return exoi18n.loadLanguageAsync(lang, urls)
+    .then(i18n => new Promise(resolve => Vue.createApp({
       template: `
         <email-connector-contacts-app
           id="${appId}"
           />
       `,
       mounted() {
-        document.dispatchEvent(new CustomEvent('hideTopBarLoading'));
         resolve();
       },
       vuetify: Vue.prototype.vuetifyOptions,
