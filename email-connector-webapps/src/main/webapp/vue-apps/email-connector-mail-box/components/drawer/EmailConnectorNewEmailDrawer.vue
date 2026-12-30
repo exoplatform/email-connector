@@ -51,6 +51,42 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         text>
         {{ scheduledEditBanner }}
       </v-alert>
+      <!-- The draft was written by EVA, or in another window, while the user was writing in
+           it (EXO-98514): neither text is dropped, the user chooses. -->
+      <v-alert
+        v-if="draftSession.conflict"
+        class="mx-4 mt-3 mb-0 draft-changed-banner"
+        type="info"
+        dense
+        text>
+        <div class="d-flex align-center flex-wrap">
+          <span class="me-2">{{ $t(choosingDraftText ? 'emailConnector.mailBox.newEmail.drawer.draft.changed'
+            : 'emailConnector.mailBox.newEmail.drawer.draft.changed.reading') }}</span>
+          <v-spacer />
+          <template v-if="choosingDraftText">
+            <v-btn
+              class="btn me-2 draft-changed-keep-mine"
+              small
+              @click="keepMyText">
+              {{ $t('emailConnector.mailBox.newEmail.drawer.draft.changed.keepMine') }}
+            </v-btn>
+            <v-btn
+              class="btn draft-changed-show-new"
+              small
+              @click="switchDraftText">
+              {{ $t('emailConnector.mailBox.newEmail.drawer.draft.changed.showNew') }}
+            </v-btn>
+          </template>
+          <v-btn
+            v-else
+            :disabled="loading || scheduling"
+            class="btn draft-changed-back-to-mine"
+            small
+            @click="switchDraftText">
+            {{ $t('emailConnector.mailBox.newEmail.drawer.draft.changed.backToMine') }}
+          </v-btn>
+        </div>
+      </v-alert>
       <!-- A draft of a mailbox no longer shared with the user (EXO-90595): it cannot be
            sent from there, and the server never sends it from the user's own instead. -->
       <v-alert
@@ -384,6 +420,13 @@ import {
   replyQuoteBody,
 } from '../../js/EmailReplyQuote.js';
 import { keepEmptyLines } from '../../js/EmailComposedBody.js';
+import {
+  DRAFT_CHANGED_ELSEWHERE,
+  DRAFT_CHANGED_EVENT,
+  draftFingerprint,
+  DROPPED_SAVE,
+  droppedSaveOutcome,
+} from '../../js/EmailDraftTwoWriters.js';
 
 const DEFAULT_EDITOR_MAX_HEIGHT = 300;
 
@@ -424,8 +467,26 @@ function newDraftSession() {
     // appending a new message and deleting the old one, so the UID moves under us
     // mid-sentence.
     localId: null,
+    // The revision of the text this composer last read or stored. A save, a send or a
+    // schedule goes out with the next one, so the server refuses it when somebody else
+    // wrote the draft in between (EXO-98514); it is never moved past a text not seen here.
     revision: 0,
     state: null,
+    // What the draft said at that revision, and what the last save sent, whose answer may
+    // have been lost (draftFingerprint): a stored text equal to either is this composer's.
+    known: null,
+    sent: null,
+    // The composer's signature at that revision: anything else on screen is the user's
+    // writing since.
+    readSignature: null,
+    // Moved each time the text on screen is replaced, or the user is asked to choose: a
+    // save or a send started before that is not made after it.
+    generation: 0,
+    // The draft was written elsewhere while the user was writing (EXO-98514): {asking,
+    // other}. asking: the user's text is on screen, nothing is saved nor sent, and other
+    // is the stored text. Not asking: the stored text is on screen, and other is the
+    // user's own, kept aside with the snapshot that can store it.
+    conflict: null,
     // How many saves of this session are still in flight, so the footer says "Saving…"
     // for as long as any of them is, and so a close can tell that a draft is on its
     // way into existence even though its id is not back yet.
@@ -578,8 +639,10 @@ export default {
       this.resume(draft);
     });
     this.$root.$on('edit-scheduled-email', this.editScheduledEmail);
+    document.addEventListener(DRAFT_CHANGED_EVENT, this.onDraftChanged);
   },
   beforeDestroy() {
+    document.removeEventListener(DRAFT_CHANGED_EVENT, this.onDraftChanged);
     this.$root.$off('edit-scheduled-email', this.editScheduledEmail);
   },
   watch: {
@@ -742,7 +805,18 @@ export default {
      * @returns {boolean} true when sending must wait
      */
     disabled() {
-      return (!this.to.length && !this.pendingTo) || this.attachments.some(attachment => attachment.uploading);
+      return (!this.to.length && !this.pendingTo) || this.attachments.some(attachment => attachment.uploading)
+        // Neither text goes out before the user said which (EXO-98514).
+        || this.choosingDraftText;
+    },
+    /**
+     * Whether the user is being asked which of two texts of the draft to keep
+     * (EXO-98514): nothing is saved nor sent meanwhile.
+     *
+     * @returns {boolean} true while the question stands
+     */
+    choosingDraftText() {
+      return !!this.draftSession.conflict?.asking;
     },
     /**
      * Whether the composer holds anything at all — which is also what makes a draft
@@ -814,7 +888,7 @@ export default {
       if (this.draftSession.pending > 0) {
         return this.$t('emailConnector.mailBox.newEmail.drawer.draft.saving');
       }
-      if (!this.draftSession.localId) {
+      if (!this.draftSession.localId || this.choosingDraftText) {
         return '';
       }
       if (this.draftSession.state === 'SYNCED') {
@@ -832,6 +906,7 @@ export default {
     draftSyncedToMailbox() {
       return this.draftSession.pending === 0
         && !!this.draftSession.localId
+        && !this.choosingDraftText
         && this.draftSession.state === 'SYNCED';
     }
   },
@@ -1163,11 +1238,9 @@ export default {
      *   Anything still going up on this side is kept, since the draft does not know
      *   about it yet.
      *
-     * Closing the drawer while the copy is in flight is safe rather than lucky. The
-     * closing save and the copy both take the draft's lock server-side, so they cannot
-     * interleave; if the save wins the race it puts a copy in the Drafts folder without
-     * the forwarded files, and the copy that follows marks the row edited again, so the
-     * next push replaces it. What is sent is built from the row, never from that copy.
+     * Closing the drawer while the copy is in flight is safe rather than lucky: the copy
+     * runs in the session's queue, so the closing save waits for it and goes out from the
+     * revision it left. What is sent is built from the row.
      *
      * @param {object} email - the message being forwarded
      * @returns {void}
@@ -1201,7 +1274,7 @@ export default {
             // belong to.
             throw new Error('No draft to forward onto');
           }
-          return this.$emailConnectorMailBoxService.addForwardedAttachments(session.localId, email.mailRemoteId, email.folder);
+          return this.enqueue(session, () => this.$emailConnectorMailBoxService.addForwardedAttachments(session.localId, email.mailRemoteId, email.folder));
         })
         .then(forwarded => {
           if (session !== this.draftSession) {
@@ -1616,11 +1689,13 @@ export default {
       this.draftSession.localId = draft.draftLocalId;
       this.draftSession.revision = draft.draftRevision || 0;
       this.draftSession.state = draft.draftState;
+      this.draftSession.known = draftFingerprint(draft);
       this.seedDraftMailbox(draft);
       this.newEmailDrawer = true;
       this.$nextTick(() => this.measureEditorMaxHeight());
       this.$nextTick(() => {
         this.savedSignature = this.composeSignature();
+        this.draftSession.readSignature = this.savedSignature;
       });
     },
     /**
@@ -2079,6 +2154,15 @@ export default {
         return;
       }
       const snapshot = this.snapshotDraft();
+      const conflict = session.conflict;
+      if (conflict) {
+        // Closed without choosing (EXO-98514): the draft keeps the other text, and the
+        // user's becomes a draft of its own.
+        this.keepAsNewDraft(session, conflict.asking ? snapshot : conflict.other.snapshot);
+        if (conflict.asking) {
+          return;
+        }
+      }
       if (snapshot.hasContent && (snapshot.signature !== this.savedSignature || session.localId || session.pending)) {
         this.storeDraft(session, snapshot, true, true);
       } else if (session.localId) {
@@ -2194,7 +2278,8 @@ export default {
       // and must not start the clock on a save (see onEditorReady).
       // A scheduled mail being edited is saved by its Update only: the server refuses
       // any save of it, and closing without a change must leave it untouched.
-      if (!this.newEmailDrawer || this.savedSignature === null || this.editorEchoing || this.scheduledEdit) {
+      if (!this.newEmailDrawer || this.savedSignature === null || this.editorEchoing || this.scheduledEdit
+          || this.choosingDraftText) {
         return;
       }
       clearTimeout(this.localSaveTimer);
@@ -2239,6 +2324,9 @@ export default {
         this.editorEchoing = false;
         if (this.newEmailDrawer && session === this.draftSession) {
           this.savedSignature = this.composeSignature();
+          if (!session.conflict?.asking) {
+            session.readSignature = this.savedSignature;
+          }
           const editor = this.$refs.emailContent?.editor;
           const taken = !!this.quoteSource && !!editor;
           this.quoteBaseline = taken ? quotedOriginalOf(editor.getData()) : null;
@@ -2259,7 +2347,7 @@ export default {
      * @returns {void}
      */
     saveDraft(push) {
-      if (this.scheduledEdit) {
+      if (this.scheduledEdit || this.choosingDraftText) {
         return;
       }
       const snapshot = this.snapshotDraft();
@@ -2307,12 +2395,12 @@ export default {
         // while this file was going up. Either way this file has nothing to belong to.
         throw new Error('No draft to attach to');
       }
-      const draft = await this.$emailConnectorMailBoxService.addDraftAttachment(session.localId, {
+      const draft = await this.enqueue(session, () => this.$emailConnectorMailBoxService.addDraftAttachment(session.localId, {
         uploadId: entry.uploadId,
         name: entry.name,
         mimeType: entry.mimeType,
         size: entry.size,
-      });
+      }));
       this.applyDraftRevision(session, draft);
       const stored = (draft?.content?.attachments || []);
       return stored.length ? stored[stored.length - 1] : null;
@@ -2336,7 +2424,7 @@ export default {
       if (!session.localId || !entry?.id) {
         return;
       }
-      const draft = await this.$emailConnectorMailBoxService.removeDraftAttachment(session.localId, entry.id);
+      const draft = await this.enqueue(session, () => this.$emailConnectorMailBoxService.removeDraftAttachment(session.localId, entry.id));
       this.applyDraftRevision(session, draft);
     },
     /**
@@ -2363,6 +2451,10 @@ export default {
      * changed, and clearing it would make the next pause re-save text that is already
      * stored.
      *
+     * The answer is the whole draft: when its text is not the one this composer knows,
+     * somebody else wrote it before the file (EXO-98514), and its revision is not taken --
+     * the next save would replace a text nobody saw here -- but the draft read again.
+     *
      * @param {object} session - the draft session
      * @param {object} draft - the draft as the server answered with it
      * @returns {void}
@@ -2371,10 +2463,28 @@ export default {
       if (!draft) {
         return;
       }
+      if (session.known && !this.isOwnText(session, draft)) {
+        this.readDraftIfNewer(session, draft.draftRevision);
+        return;
+      }
       if (draft.draftRevision) {
         session.revision = Math.max(session.revision, draft.draftRevision);
       }
       session.state = draft.draftState;
+    },
+    /**
+     * Runs a write of the draft behind those of the same session still in flight: each
+     * reads the revision the one before it left, so a file and a save started together
+     * are never taken for two writers.
+     *
+     * @param {object} session - the draft session
+     * @param {Function} write - the write, answering a promise
+     * @returns {Promise} the write's own result
+     */
+    enqueue(session, write) {
+      const written = session.queue.then(write);
+      session.queue = written.catch(() => null);
+      return written;
     },
     /**
      * Writes one revision of a draft, behind whatever save of the same session is
@@ -2402,29 +2512,10 @@ export default {
     storeDraft(session, snapshot, push, closing) {
       this.savedSignature = snapshot.signature;
       session.pending++;
+      const generation = session.generation;
       session.queue = session.queue.then(() => {
-        const payload = {
-          draftLocalId: session.localId,
-          draftRevision: ++session.revision,
-          mailHeaderId: session.localId ? null : snapshot.parentMessageId,
-          subject: snapshot.subject,
-          content: {body: snapshot.body},
-          to: snapshot.to,
-          cc: snapshot.cc,
-          bcc: snapshot.bcc,
-          readReceiptRequested: !!snapshot.readReceiptRequested,
-          // On a FIRST save only, as the parent's id: the server records the mailbox then,
-          // once it resolves as one of the user's own shares, and never moves it after.
-          sendDelegationId: session.localId ? null : snapshot.mailboxDelegationId || null,
-          // The name it goes out in, with every save: the user may change it until it is
-          // sent, and the draft remembers the last one (EXO-90584).
-          sendMode: snapshot.sendMode,
-        };
-        // Captured before the request: the answer is judged against what this session
-        // believed a moment ago, and the assignment below is what replaces it.
-        const previousState = session.state;
-        return this.$emailConnectorMailBoxService.saveDraft(payload, push)
-          .then(saved => this.applySavedDraft(session, saved, previousState, push, push && !closing));
+        // A text replaced on screen since, or put to the user's choice, is not saved.
+        return generation === session.generation ? this.writeDraft(session, snapshot, push, closing) : null;
       }).catch(error => {
         // A first save naming a mailbox that is not the user's (EXO-90595) is said: no
         // later change can make it land.
@@ -2443,11 +2534,68 @@ export default {
       });
     },
     /**
+     * Sends one save of the draft and takes its answer in. A save that was not written
+     * because only the revision had moved -- a file added in another window -- is sent
+     * once more from the revision that stands.
+     *
+     * @param {object} session - the draft session
+     * @param {object} snapshot - the composed state to store
+     * @param {boolean} push - whether to also upload the draft to the mail server
+     * @param {boolean} closing - whether this is the save a close fired
+     * @param {boolean} again - whether this is that second time
+     * @returns {Promise<void>} resolved once the answer is taken in
+     */
+    async writeDraft(session, snapshot, push, closing, again) {
+      const payload = this.draftPayload(snapshot, session.localId, session.revision + 1);
+      // Captured before the request: the answer is judged against what this session
+      // believed a moment ago, and the assignment below is what replaces it.
+      const previousState = session.state;
+      const previouslySent = session.sent;
+      session.sent = draftFingerprint(payload);
+      const saved = await this.$emailConnectorMailBoxService.saveDraft(payload, push);
+      if (!saved?.changedElsewhere) {
+        this.applySavedDraft(session, saved, snapshot, previousState, push, push && !closing);
+        return;
+      }
+      const retry = this.onDroppedSave(session, snapshot, saved, previouslySent, closing);
+      if (retry && !again) {
+        await this.writeDraft(session, snapshot, push, closing, true);
+      }
+    },
+    /**
+     * A composed state as the save request carries it.
+     *
+     * @param {object} snapshot - the composed state (snapshotDraft)
+     * @param {string} localId - the draft's local id, null for a first save
+     * @param {number} revision - the revision to write
+     * @returns {object} the payload
+     */
+    draftPayload(snapshot, localId, revision) {
+      return {
+        draftLocalId: localId,
+        draftRevision: revision,
+        mailHeaderId: localId ? null : snapshot.parentMessageId,
+        subject: snapshot.subject,
+        content: {body: snapshot.body},
+        to: snapshot.to,
+        cc: snapshot.cc,
+        bcc: snapshot.bcc,
+        readReceiptRequested: !!snapshot.readReceiptRequested,
+        // On a FIRST save only, as the parent's id: the server records the mailbox then,
+        // once it resolves as one of the user's own shares, and never moves it after.
+        sendDelegationId: localId ? null : snapshot.mailboxDelegationId || null,
+        // The name it goes out in, with every save: the user may change it until it is
+        // sent, and the draft remembers the last one (EXO-90584).
+        sendMode: snapshot.sendMode,
+      };
+    },
+    /**
      * Takes in what the server made of a save.
      *
      * @param {object} session - the draft session the save belonged to
      * @param {object} saved - the draft as stored, or nothing when there is no such
      *          draft any more
+     * @param {object} snapshot - the composed state that was stored
      * @param {string} previousState - what the session believed before this save
      * @param {boolean} push - whether this save was asked to reach the mail server,
      *          which is the only kind that can find out the account has no Drafts
@@ -2456,7 +2604,7 @@ export default {
      *          be re-read now (a close announces itself, so it does not ask here)
      * @returns {void}
      */
-    applySavedDraft(session, saved, previousState, push, announce) {
+    applySavedDraft(session, saved, snapshot, previousState, push, announce) {
       if (!saved) {
         // The draft this session was writing is gone: sent or discarded from another
         // tab, or deleted in another mail client and reconciled away by the sync.
@@ -2468,6 +2616,10 @@ export default {
         // answer when the two versions can no longer be reconciled.
         session.localId = null;
         session.state = null;
+        if (session.conflict?.asking) {
+          // Nothing left to choose between: the user's text is the only one.
+          session.conflict = null;
+        }
         if (session === this.draftSession) {
           this.savedSignature = null;
           this.notifyDraftGone();
@@ -2476,9 +2628,9 @@ export default {
       }
       session.localId = saved.draftLocalId;
       session.state = saved.draftState;
-      if (saved.draftRevision) {
-        session.revision = Math.max(session.revision, saved.draftRevision);
-      }
+      session.revision = saved.draftRevision || session.revision + 1;
+      session.known = draftFingerprint(saved);
+      session.readSignature = snapshot.signature;
       if (session === this.draftSession) {
         this.notifyIfServerCopyGone(previousState, saved);
         if (push) {
@@ -2488,6 +2640,286 @@ export default {
       if (announce) {
         this.$root.$emit('refresh-email-box');
       }
+    },
+    /**
+     * Whether a stored state of the draft says what this composer wrote or read last.
+     *
+     * @param {object} session - the draft session
+     * @param {object} draft - the draft as the server answered it
+     * @param {string} sent - what an earlier save sent, when a newer one is in flight
+     * @returns {boolean} true when nobody else's text is in it
+     */
+    isOwnText(session, draft, sent) {
+      const stored = draftFingerprint(draft);
+      return stored === session.known || stored === session.sent || (!!sent && stored === sent);
+    },
+    /**
+     * Takes in a save that was not written, the draft having changed since this composer
+     * read it (EXO-98514): by EVA, or in another window. The answer carries the draft as
+     * it stands. Neither text is ever dropped unseen: see {@link droppedSaveOutcome}.
+     *
+     * @param {object} session - the draft session the save belonged to
+     * @param {object} snapshot - the composed state that was not stored
+     * @param {object} stored - the draft as it stands
+     * @param {string} previouslySent - what the save before this one sent
+     * @param {boolean} closing - whether it was the save a close fired
+     * @returns {boolean} whether to send the save once more
+     */
+    onDroppedSave(session, snapshot, stored, previouslySent, closing) {
+      const closed = session.closed || session !== this.draftSession;
+      const unchanged = snapshot.signature === session.readSignature;
+      const outcome = droppedSaveOutcome({
+        ownText: this.isOwnText(session, stored, previouslySent),
+        untouched: unchanged && (closed || this.composeSignature() === session.readSignature),
+        asking: !!session.conflict?.asking,
+        closed,
+        closing: !!closing,
+      });
+      if (outcome === DROPPED_SAVE.LEAVE) {
+        return false;
+      }
+      if (outcome === DROPPED_SAVE.KEEP_AS_NEW) {
+        this.keepAsNewDraft(session, snapshot);
+        return false;
+      }
+      session.revision = stored.draftRevision;
+      session.state = stored.draftState;
+      session.known = draftFingerprint(stored);
+      if (!closed) {
+        this.showStoredFiles(stored);
+      }
+      if (outcome === DROPPED_SAVE.ADOPT) {
+        // A text that is stored already is not written again for nothing.
+        return !unchanged || !!closing;
+      }
+      session.generation++;
+      this.cancelDraftTimers();
+      if (outcome === DROPPED_SAVE.SHOW) {
+        this.showDraftText(this.storedText(stored));
+      } else if (outcome === DROPPED_SAVE.REFRESH) {
+        if (!unchanged && snapshot.signature === session.conflict.other.snapshot?.signature) {
+          // What the user changed in the new text just before going back to their own.
+          this.keepAsNewDraft(session, snapshot);
+        }
+        session.conflict.other = this.storedText(stored);
+      } else {
+        if (session.conflict) {
+          // Written again while the user was editing the new text, with their first one
+          // still aside: three texts, and the band chooses between two.
+          this.keepAsNewDraft(session, session.conflict.other.snapshot);
+        }
+        session.conflict = {asking: true, other: this.storedText(stored)};
+      }
+      return false;
+    },
+    /**
+     * A page's word that one of the user's drafts was written (EXO-98514), its own saves
+     * included: the one on screen is read again when it is newer than what is shown.
+     *
+     * @param {CustomEvent} event - detail.message: {draftLocalId, draftRevision}
+     * @returns {void}
+     */
+    onDraftChanged(event) {
+      const changed = event?.detail?.message;
+      const session = this.draftSession;
+      if (!changed?.draftLocalId || changed.draftLocalId !== session.localId
+          || !this.newEmailDrawer || this.scheduledEdit || this.loading || this.scheduling) {
+        return;
+      }
+      this.readDraftIfNewer(session, Number(changed.draftRevision));
+    },
+    /**
+     * Reads the draft again when it stands at a newer revision than the one this composer
+     * knows, once the writes in flight answered -- the newer revision is often theirs.
+     *
+     * It is read by a save of what is on screen, from the revision known here: the draft
+     * having moved past it, the server writes nothing and answers the draft as it stands,
+     * which is then handled as any other save that was not written.
+     *
+     * @param {object} session - the draft session
+     * @param {number} revision - the revision the draft is known to have reached
+     * @returns {Promise<void>} resolved once read, or not needed
+     */
+    readDraftIfNewer(session, revision) {
+      return this.enqueue(session, () => {
+        if (session.closed || session !== this.draftSession || !session.localId || !(revision > session.revision)) {
+          return null;
+        }
+        return this.writeDraft(session, this.snapshotDraft(), false, false);
+      }).catch(() => null);
+    },
+    /**
+     * Puts the files the draft carries on screen, when they are not the ones shown. They
+     * are the draft's, whichever of its two texts the user keeps. A picture of the text on
+     * screen is not listed among them.
+     *
+     * @param {object} stored - the draft as it stands
+     * @returns {void}
+     */
+    showStoredFiles(stored) {
+      const inlined = this.inlinedAttachmentIds(this.email.content.body);
+      const files = this.storedAttachmentChips(stored).filter(file => !inlined.has(file.id));
+      const shown = this.attachments.filter(attachment => attachment.id && !attachment.uploading).map(attachment => attachment.id);
+      if (files.length !== shown.length || files.some(file => !shown.includes(file.id))) {
+        this.attachments = [...files, ...this.attachments.filter(attachment => !attachment.id || attachment.uploading)];
+      }
+    },
+    /**
+     * What a stored draft says, as the composer's fields hold it.
+     *
+     * @param {object} stored - the draft
+     * @returns {object} the fields' values
+     */
+    storedText(stored) {
+      return {
+        to: this.toRecipients(stored.to),
+        cc: this.toRecipients(stored.cc),
+        bcc: this.toRecipients(stored.bcc),
+        subject: stored.subject || '',
+        body: stored.content?.body || '',
+        readReceiptRequested: !!stored.readReceiptRequested,
+        sendMode: this.mailboxDelegationId && (stored.sendMode === 'ON_BEHALF' || stored.sendMode === 'AS') ? stored.sendMode : 'NONE',
+      };
+    },
+    /**
+     * What is on screen, to be put back later, with the snapshot that can store it.
+     *
+     * @returns {object} the fields' values and their snapshot
+     */
+    shownText() {
+      return {
+        to: this.to,
+        cc: this.cc,
+        bcc: this.bcc,
+        subject: this.email.subject,
+        body: this.email.content.body,
+        readReceiptRequested: this.readReceiptRequested,
+        sendMode: this.sendMode,
+        snapshot: this.snapshotDraft(),
+      };
+    },
+    /**
+     * Replaces the text on screen. The editor reads its value once, when it starts, so it
+     * is started again on the new one, as reopening the draft would do; what it makes of
+     * it is not the user typing (onEditorReady).
+     *
+     * @param {object} text - the fields' values
+     * @returns {void}
+     */
+    showDraftText(text) {
+      const session = this.draftSession;
+      this.cancelDraftTimers();
+      this.savedSignature = null;
+      this.quoteSource = null;
+      this.quoteBaseline = null;
+      this.quoteBaselineReady = false;
+      this.to = text.to;
+      this.cc = text.cc;
+      this.bcc = text.bcc;
+      this.email.subject = text.subject;
+      this.email.content.body = text.body;
+      this.readReceiptRequested = text.readReceiptRequested;
+      this.sendMode = text.sendMode;
+      this.editorMaxHeight = 0;
+      this.$nextTick(() => {
+        if (!this.newEmailDrawer || session !== this.draftSession || session.closed) {
+          return;
+        }
+        this.savedSignature = this.composeSignature();
+        if (!session.conflict?.asking) {
+          session.readSignature = this.savedSignature;
+        }
+        this.measureEditorMaxHeight();
+      });
+    },
+    /**
+     * "Show the new text" and "Back to my text" (EXO-98514): puts the other text on screen
+     * and keeps the one that was there aside. The new text is the draft's, so it is saved
+     * and sent as usual while it is shown; the user's own waits.
+     *
+     * @returns {void}
+     */
+    switchDraftText() {
+      const session = this.draftSession;
+      const conflict = session.conflict;
+      if (!conflict) {
+        return;
+      }
+      if (!conflict.asking) {
+        // What was changed in the new text is the draft's: stored before leaving it.
+        this.saveDraft(false);
+      }
+      const shown = this.shownText();
+      session.conflict = {asking: !conflict.asking, other: shown};
+      this.showDraftText(conflict.other);
+    },
+    /**
+     * "Keep my text" (EXO-98514): the text on screen becomes the draft's, from the
+     * revision that carried the other one. Written elsewhere once more meanwhile, the
+     * save is refused and the user asked again.
+     *
+     * @returns {void}
+     */
+    keepMyText() {
+      this.draftSession.conflict = null;
+      this.savedSignature = null;
+      this.saveDraft(false);
+    },
+    /**
+     * Stores a text of the user's as a draft of its own, when the draft it was written in
+     * keeps another (EXO-98514), and says so once it is stored.
+     *
+     * @param {object} session - the draft session it was written in
+     * @param {object} snapshot - the composed state to store
+     * @returns {void}
+     */
+    keepAsNewDraft(session, snapshot) {
+      if (!snapshot?.hasContent) {
+        return;
+      }
+      this.enqueue(session, () => this.$emailConnectorMailBoxService.saveDraft(this.draftPayload(snapshot, null, 1), true))
+        .then(() => document.dispatchEvent(new CustomEvent('alert-message', {detail: {
+          alertType: 'info',
+          alertMessage: this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed.keptAsNew'),
+        }})))
+        .catch(() => null)
+        .finally(() => this.$root.$emit('refresh-email-box'));
+    },
+    /**
+     * Waits for the writes in flight before a send or a schedule, which goes out from the
+     * revision they leave, and stops it when one of them found the draft changed
+     * elsewhere: what is on screen is no longer what the user asked to send.
+     *
+     * @param {object} session - the draft session
+     * @returns {Promise<void>} resolved when the text on screen may go, else rejected
+     */
+    async settleDraft(session) {
+      const generation = session.generation;
+      await (session.localId ? session.queue : this.forceDraft(session));
+      if (generation !== session.generation) {
+        throw Object.assign(new Error('The draft changed'), {code: DRAFT_CHANGED_ELSEWHERE});
+      }
+    },
+    /**
+     * A send or a schedule stopped because the draft was written elsewhere (EXO-98514):
+     * nothing went out. The draft is read again, and the band asks which text to keep; when
+     * the user had written nothing of their own, the new text is on screen and they are
+     * told why their mail did not go.
+     *
+     * @param {object} error - the refusal
+     * @returns {boolean} true when it was that refusal, and handled
+     */
+    onDraftChangedRefusal(error) {
+      if (error?.code !== DRAFT_CHANGED_ELSEWHERE) {
+        return false;
+      }
+      const session = this.draftSession;
+      this.readDraftIfNewer(session, error.status ? session.revision + 1 : 0).then(() => {
+        if (session === this.draftSession && !session.conflict?.asking) {
+          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed'), 'info');
+        }
+      });
+      return true;
     },
     /**
      * Tells the user, once per composer session, that their draft could not be put
@@ -2616,7 +3048,8 @@ export default {
       // refused, and the user told something contradictory (EXO-90434).
       // Nor while the date and time card is open: Send is greyed out then, and nothing
       // else in the composer may send past it.
-      if (this.scheduling || (this.scheduleMode && !email)) {
+      // Nor while the user is asked which text of the draft to keep (EXO-98514).
+      if (this.scheduling || this.choosingDraftText || (this.scheduleMode && !email)) {
         return;
       }
       if (email) {
@@ -2695,8 +3128,15 @@ export default {
       // start a save of a mail being sent, which on a never-saved mail leaves a draft
       // of it behind. A failed send also keeps on screen what the user typed.
       const outgoing = { ...this.email, content: { ...this.email.content, body: this.formatEmailBody(this.email.content.body) } };
-      const send = this.draftSession.localId
-        ? this.$emailConnectorMailBoxService.sendDraft(this.draftSession.localId, outgoing, delegationId, null)
+      const session = this.draftSession;
+      const send = session.localId || session.pending
+        // From the revision the saves in flight leave: one the server had already reached
+        // would read as a text written before somebody else's (EXO-98514).
+        ? this.settleDraft(session).then(() => {
+          return session.localId
+            ? this.$emailConnectorMailBoxService.sendDraft(session.localId, { ...outgoing, draftRevision: session.revision + 1 }, delegationId, null)
+            : this.$emailConnectorMailBoxService.sendEmail(outgoing, delegationId, sendMode);
+        })
         : this.$emailConnectorMailBoxService.sendEmail(outgoing, delegationId, sendMode);
       // What the notice promised when the composer opened (Q-3): a copy in the owner's
       // Sent. Anything short of it having been filed is said -- louder for a mail in the
@@ -2726,6 +3166,9 @@ export default {
         // The owner's mail server refused the mail in their name (EXO-90583): nothing went
         // out, the mail stays, and the banner offers to send it in the user's own name --
         // never done without the user's click.
+        if (this.onDraftChangedRefusal(error)) {
+          return;
+        }
         if (sendMode && error?.code === 'emailConnector.sendMode.refusedByServer') {
           // The owner's name is no longer offered (the refusal is recorded): the band
           // says the mail now goes as the user, and the banner says why. Nothing is sent
@@ -2795,7 +3238,7 @@ export default {
         return;
       }
       try {
-        await (session.localId ? session.queue : this.forceDraft(session));
+        await this.settleDraft(session);
         if (!session.localId || session !== this.draftSession) {
           throw new Error('No draft to send');
         }
@@ -2813,7 +3256,7 @@ export default {
           return;
         }
         this.loading = false;
-        if (!this.onScheduleIdentityRefused(error)) {
+        if (!this.onDraftChangedRefusal(error) && !this.onScheduleIdentityRefused(error)) {
           this.$root.$emit('alert-message', this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
             'emailConnector.mailBox.newEmail.drawer.send.error'), 'error');
         }
@@ -2957,7 +3400,7 @@ export default {
       // user would be told about a failure of nothing they did.
       this.cancelDraftTimers();
       try {
-        await (session.localId ? session.queue : this.forceDraft(session));
+        await this.settleDraft(session);
         if (!session.localId || session !== this.draftSession) {
           throw new Error('No draft to schedule');
         }
@@ -2974,7 +3417,8 @@ export default {
         this.$root.$emit('refresh-email-box');
         this.close();
       } catch (error) {
-        if (!this.onScheduleIdentityRefused(error)) {
+        this.scheduleMode = this.scheduleMode && error?.code !== DRAFT_CHANGED_ELSEWHERE;
+        if (!this.onDraftChangedRefusal(error) && !this.onScheduleIdentityRefused(error)) {
           this.$root.$emit('alert-message', this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
             'emailConnector.mailBox.newEmail.drawer.schedule.error'), 'error');
         }
@@ -2992,6 +3436,8 @@ export default {
      */
     outgoingDraft() {
       return {
+        // The text on screen was made from this session's revision (EXO-98514).
+        draftRevision: this.draftSession.revision + 1,
         mailHeaderId: this.email.mailHeaderId,
         to: this.toAddresses(this.to),
         cc: this.toAddresses(this.cc),
