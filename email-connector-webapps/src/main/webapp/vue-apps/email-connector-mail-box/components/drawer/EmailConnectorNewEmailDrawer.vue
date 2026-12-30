@@ -3667,7 +3667,7 @@ export default {
       // exists because sending a draft is not "send, then tidy up from the client":
       // the save, the send and the two removals have to happen in one order, on the
       // server, where a failure between them can be reasoned about.
-      const send = session.localId || session.pending || session.conflict
+      const send = session.localId || session.pending || session.conflict || session.gone
         ? this.sendTextAsked(asked, mail => {
           return session.localId
             ? this.$emailConnectorMailBoxService.sendDraft(session.localId, mail, delegationId, null)
