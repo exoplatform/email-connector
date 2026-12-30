@@ -308,14 +308,12 @@ public class EmailScheduledSendServiceTest {
     when(storage.takeForEdit(eq(USER), eq(LOCAL_ID), any(Date.class))).thenReturn(true);
     doAnswer(invocation -> {
       ((EmailBoxService.ScheduleTaker) invocation.getArgument(3)).take();
-      Email written = draft();
-      written.setDraftRevision(9L);
-      return written;
+      return null;
     }).when(emailBoxService).updateScheduledDraft(any(Email.class), any(), eq(USER), any(EmailBoxService.ScheduleTaker.class));
     Email edited = draft();
     edited.setAttachments(List.of(new EmailOutgoingAttachment("upload-1", "slides.pdf", "application/pdf", 10L)));
 
-    assertEquals(9L, service.updateContent(LOCAL_ID, edited, List.of(7L), null, null, USER).getDraftRevision());
+    service.updateContent(LOCAL_ID, edited, List.of(7L), null, null, USER);
 
     verify(emailBoxService).updateScheduledDraft(eq(edited), eq(List.of(7L)), eq(USER), any(EmailBoxService.ScheduleTaker.class));
     verify(storage).takeForEdit(eq(USER), eq(LOCAL_ID), any(Date.class));

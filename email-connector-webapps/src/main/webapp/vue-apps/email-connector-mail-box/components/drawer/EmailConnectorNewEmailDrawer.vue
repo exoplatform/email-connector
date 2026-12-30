@@ -4023,9 +4023,11 @@ export default {
      *
      * @param {Object} scheduled {draftLocalId, scheduledDate, timeZone, threadId, draft}:
      *          the mail to edit, and its full row when the caller holds it
+     * @param {object} [asked] - the edit this one goes on from (askScheduledEdit): not
+     *          opened when the user left it meanwhile
      * @returns {Promise<void>} resolved once the composer is open, or the user told
      */
-    async editScheduledEmail(scheduled) {
+    async editScheduledEmail(scheduled, asked) {
       const draftLocalId = scheduled?.draftLocalId;
       if (!draftLocalId) {
         return;
@@ -4039,9 +4041,15 @@ export default {
           draft = null;
         }
       }
+      if (asked && this.isLeft(asked.session)) {
+        return;
+      }
       if (!draft) {
         this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.scheduled.edit.notFound'), 'info');
         return;
+      }
+      if (asked) {
+        this.keepTypedSinceAsked(asked);
       }
       this.openOnDraft(draft, true);
       this.title = this.$t('emailConnector.mailBox.newEmail.drawer.scheduled.title');
@@ -4126,13 +4134,14 @@ export default {
      * What the user asks of the scheduled mail on screen, taken at the click: the answer is
      * for that mail, whatever the composer shows by the time it comes (EXO-98514).
      *
-     * @returns {object} {session, snapshot, uploads}: the snapshot of the edits, null when
-     *          there is none, and the names of the files added
+     * @returns {object} {session, signature, snapshot, uploads}: the text on screen, the
+     *          snapshot of the edits, null when there is none, and the names of the files added
      */
     askScheduledEdit() {
       this.loading = true;
       return {
         session: this.draftSession,
+        signature: this.composeSignature(),
         snapshot: this.scheduledChanged ? this.snapshotDraft() : null,
         uploads: this.attachments.filter(attachment => attachment.uploadId).map(attachment => attachment.name),
       };
@@ -4187,8 +4196,8 @@ export default {
     },
     /**
      * Writes the edits with the same date, and nothing else: what Send now needs first.
-     * Once written there is nothing left to keep, and the session is on the text the
-     * server now holds.
+     * Once written there is nothing left to keep, and the mail as written is kept with what
+     * was asked, to be read again if it does not go.
      *
      * @param {object} asked - what was asked (askScheduledEdit)
      * @returns {Promise<Boolean>} true once written, false when refused (the user told)
@@ -4196,12 +4205,12 @@ export default {
     async updateScheduledContentOnly(asked) {
       const edit = this.scheduledEdit;
       try {
-        const updated = await this.$emailConnectorMailBoxService.updateScheduledEmailContent(edit.draftLocalId,
+        asked.written = await this.$emailConnectorMailBoxService.updateScheduledEmailContent(edit.draftLocalId,
           this.scheduledEditPayload(), edit.removedIds, null, null);
         edit.removedIds = [];
-        asked.session.revision = updated?.draftRevision || 0;
+        // Written by this composer, to a revision it does not know.
+        asked.session.revision = 0;
         asked.snapshot = null;
-        asked.uploads = [];
         return true;
       } catch (error) {
         this.onScheduledEditRefused(error, asked);
@@ -4212,18 +4221,32 @@ export default {
     /**
      * Has the Scheduled view and the folders read again after a done edit, and closes the
      * composer with nothing left to save -- when it is still on that mail: another one the
-     * user is writing by now is left alone (EXO-98514).
+     * user is writing by now is left alone, and the words typed since are kept as a new
+     * draft, as those typed after a send are (EXO-98514).
      *
      * @param {object} asked - what was asked (askScheduledEdit)
      * @returns {void}
      */
-    finishScheduledEdit({session}) {
+    finishScheduledEdit(asked) {
       this.$root.$emit('scheduled-emails-changed');
       this.$root.$emit('refresh-email-box');
-      if (session === this.draftSession) {
+      this.keepTypedSinceAsked(asked);
+      if (asked.session === this.draftSession) {
         this.scheduleMode = false;
         this.emptyComposer();
         this.close();
+      }
+    },
+    /**
+     * Keeps as a new draft what was typed on a scheduled mail after the click, which the
+     * request did not carry.
+     *
+     * @param {object} asked - what was asked (askScheduledEdit)
+     * @returns {void}
+     */
+    keepTypedSinceAsked({session, signature}) {
+      if (!this.isLeft(session) && this.composeSignature() !== signature) {
+        this.keepAsNewDraft(session, this.snapshotDraft());
       }
     },
     /**
@@ -4231,8 +4254,9 @@ export default {
      * composer was open (409), or whose schedule is gone (404), cannot take the edits:
      * they are kept as a new draft, and the user told so. So are edits made from an older
      * text than the one the mail now has (EXO-98514), and those of a mail the user left
-     * before the answer. Anything else leaves the composer open on the edits, the reason
-     * said.
+     * before the answer. With no edit to keep, the composer is closed. Anything else leaves
+     * it open on the edits, the reason said; edits written before a Send now that failed are
+     * read again, for their files are the mail's by now.
      *
      * @param {Error} error the refusal
      * @param {object} asked - what was asked (askScheduledEdit)
@@ -4240,33 +4264,38 @@ export default {
      */
     async onScheduledEditRefused(error, asked) {
       const changed = error?.code === DRAFT_CHANGED_ELSEWHERE;
-      const left = this.isLeft(asked.session);
-      if (!left && this.onScheduleIdentityRefused(error)) {
-        return;
-      }
-      if (changed || left || error?.status !== 409 && error?.status !== 404) {
-        this.$root.$emit('alert-message', changed ? this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed')
-          : this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
-            'emailConnector.mailBox.newEmail.drawer.scheduled.updateError'), changed ? 'info' : 'error');
-      } else {
-        this.$root.$emit('alert-message', this.$t(error.status === 409
-          ? 'emailConnector.mailBox.newEmail.drawer.scheduled.alreadySent'
-          : 'emailConnector.mailBox.newEmail.drawer.scheduled.gone'), 'warning');
-      }
-      if (left) {
+      const lost = changed || error?.status === 409 || error?.status === 404;
+      const sayReason = () => this.$root.$emit('alert-message', changed ? this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed')
+        : this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
+          'emailConnector.mailBox.newEmail.drawer.scheduled.updateError'), changed ? 'info' : 'error');
+      if (this.isLeft(asked.session)) {
+        sayReason();
         if (asked.snapshot) {
           await this.keepAsNewDraft(asked.session, asked.snapshot);
           this.sayFilesNotKept(asked.uploads);
         }
-      } else if (changed && !asked.snapshot) {
+      } else if (this.onScheduleIdentityRefused(error)) {
+        return;
+      } else if (lost && !asked.snapshot) {
         // Nothing of the user's to keep, and the text on screen is no longer the mail's.
+        sayReason();
         this.finishScheduledEdit(asked);
         return;
-      } else if (changed) {
-        this.sayTextKept(await this.keepEditsAsNewDraft());
-      } else if (error?.status === 409 || error?.status === 404) {
-        await this.keepEditsAsNewDraft();
+      } else if (lost) {
+        const kept = await this.keepEditsAsNewDraft();
+        if (changed || !kept) {
+          sayReason();
+          this.sayTextKept(kept);
+        } else {
+          this.$root.$emit('alert-message', this.$t(error.status === 409
+            ? 'emailConnector.mailBox.newEmail.drawer.scheduled.alreadySent'
+            : 'emailConnector.mailBox.newEmail.drawer.scheduled.gone'), 'warning');
+        }
       } else {
+        sayReason();
+        if (asked.written) {
+          await this.editScheduledEmail(asked.written, asked);
+        }
         return;
       }
       this.$root.$emit('scheduled-emails-changed');

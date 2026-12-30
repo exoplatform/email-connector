@@ -437,7 +437,7 @@ public class EmailScheduledSendService {
    *           too soon or too far, a file that cannot be carried or that would go over
    *           the size cap
    * @throws ScheduledSendConflictException when the mail is being sent, sent, or
-   *           uncertain, or when its content was written since the text given was read
+   *           uncertain
    */
   public ScheduledEmail updateContent(String draftLocalId,
                                       Email draft,
@@ -457,7 +457,7 @@ public class EmailScheduledSendService {
     }
     Date newDate = date;
     draft.setDraftLocalId(draftLocalId);
-    Email updated = emailBoxService.updateScheduledDraft(draft, removedAttachmentIds, username, () -> {
+    emailBoxService.updateScheduledDraft(draft, removedAttachmentIds, username, () -> {
       boolean taken = newDate == null ? emailScheduledSendStorage.takeForEdit(username, draftLocalId, now)
                                       : emailScheduledSendStorage.reschedule(username, draftLocalId, newDate, timeZone, now);
       if (!taken) {
@@ -472,9 +472,7 @@ public class EmailScheduledSendService {
                                           .toList());
     }
     LOG.info("The content of a scheduled mail of user {} was updated", username);
-    ScheduledEmail scheduled = toScheduledEmail(emailScheduledSendStorage.get(username, draftLocalId));
-    scheduled.setDraftRevision(updated == null ? null : updated.getDraftRevision());
-    return scheduled;
+    return toScheduledEmail(emailScheduledSendStorage.get(username, draftLocalId));
   }
 
   /**
