@@ -2664,7 +2664,7 @@ export default {
         if (error?.code === 'emailConnector.drafts.save.mailboxNotFound') {
           this.$root.$emit('alert-message', this.$t(error.code), 'error');
         }
-        if (closing && session.unsaved) {
+        if (closing && (session.unsaved || (session.maybeSent && !session.localId))) {
           // Stored nowhere at all: given back rather than let go.
           this.sayTextKept(false);
           this.recoverText(session, snapshot);
