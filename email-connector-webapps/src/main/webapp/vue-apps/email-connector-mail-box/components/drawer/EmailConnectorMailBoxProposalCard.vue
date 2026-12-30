@@ -966,8 +966,11 @@ export default {
       // suggestions (EXO-90956): the same reasons, worded once
       const prefix = ['emailConnector.filters.proposal.', 'ai.proposal.'].find(candidate => code?.startsWith(candidate));
       if (prefix) {
-        const key = `emailConnector.mailBox.automations.proposal.error.${code.substring(prefix.length)}`;
-        return this.$te(key) ? this.$t(key) : this.$t('emailConnector.mailBox.automations.proposal.error.generic');
+        const name = code.substring(prefix.length);
+        // the reasons that name the proposal are worded apart from the action's own (EXO-98504)
+        const key = [`emailConnector.mailBox.automations.proposal.problem.${name}`,
+          `emailConnector.mailBox.automations.proposal.error.${name}`].find(candidate => this.$te(candidate));
+        return this.$t(key || 'emailConnector.mailBox.automations.proposal.error.generic');
       }
       return code || this.$t('emailConnector.mailBox.automations.proposal.error.generic');
     },

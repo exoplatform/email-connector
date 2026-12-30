@@ -48,6 +48,13 @@
         "ab39487e79ba16579886c72344d15f2e35edc507d8639f29889edc805ef1bbdb",
         "06afad6f7b52bd0016142ad9646414c090e3349d08bd8c75616457fe7dcfeeaf"
       ]
+    },
+    {
+      "name": "create_mail_filter",
+      "replaced_definitions": [
+        "91b93306678ceb963e8269bcaf0df9d3376713164694c53be12caa92500fdc21",
+        "832eba8c84548e7d87c0a5a197cd154b004e80fabc405e672b486e05ea0e1179"
+      ]
     }
   ]
 }

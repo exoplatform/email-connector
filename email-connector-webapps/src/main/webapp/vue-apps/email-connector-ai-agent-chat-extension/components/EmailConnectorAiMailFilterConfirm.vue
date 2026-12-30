@@ -53,7 +53,7 @@
             <span class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.outputs', {0: outputs}) }}</span>
           </div>
           <div v-if="filter.assistant_suggests_actions">
-            <span class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.suggests') }}</span>
+            <span class="text-subtitle">{{ $t('AiAgentChat.mailFilter.assistant.proposes') }}</span>
           </div>
         </li>
         <li

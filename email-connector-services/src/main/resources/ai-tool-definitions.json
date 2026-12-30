@@ -799,7 +799,7 @@
           },
           "assistant_suggests_actions": {
             "type": "boolean",
-            "description": "true when the assistant may also suggest actions, such as creating a task, which the user approves one by one. Default false."
+            "description": "true when the assistant may also propose actions, such as creating a task, which the user decides on one by one. Default false."
           },
           "stop_processing": {
             "type": "boolean",
