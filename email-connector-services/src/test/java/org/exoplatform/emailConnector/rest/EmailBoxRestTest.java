@@ -2045,6 +2045,43 @@ public class EmailBoxRestTest {
   }
 
   /**
+   * EXO-98514 -- a save that was not written reaches the composer as such, with the draft
+   * as it stands; one that was written says nothing of it, and a client cannot claim it. A
+   * send made from an older text answers 409 with its code.
+   *
+   * @throws Exception if a request fails
+   */
+  @Test
+  void aDraftChangedElsewhereIsSaidToTheComposer() throws Exception {
+    Email stands = new Email();
+    stands.setDraftLocalId("draft-1");
+    stands.setSubject("EVA's subject");
+    when(emailBoxService.saveDraft(any(Email.class), anyString(), anyBoolean())).thenReturn(stands);
+    mockMvc.perform(post(EMAIL_BOX_PATH + "/drafts").with(testSimpleUser())
+                                                    .contentType(MediaType.APPLICATION_JSON)
+                                                    .content("{\"draftLocalId\":\"draft-1\",\"changedElsewhere\":true}"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.changedElsewhere").doesNotExist());
+    ArgumentCaptor<Email> read = ArgumentCaptor.forClass(Email.class);
+    verify(emailBoxService).saveDraft(read.capture(), anyString(), anyBoolean());
+    assertNull(read.getValue().getChangedElsewhere());
+    stands.setChangedElsewhere(true);
+    mockMvc.perform(post(EMAIL_BOX_PATH + "/drafts").with(testSimpleUser())
+                                                    .contentType(MediaType.APPLICATION_JSON)
+                                                    .content("{\"draftLocalId\":\"draft-1\"}"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.changedElsewhere").value(true))
+           .andExpect(jsonPath("$.subject").value("EVA's subject"));
+    doThrow(new ScheduledSendConflictException(ScheduledSendConflictException.CHANGED_ELSEWHERE)).when(emailBoxService)
+                                                                                                 .sendDraft(any(Email.class), anyString(), isNull(), isNull());
+    mockMvc.perform(post(EMAIL_BOX_PATH + "/drafts/draft-1/send").with(testSimpleUser())
+                                                                 .contentType(MediaType.APPLICATION_JSON)
+                                                                 .content("{\"to\":[{\"address\":\"bob@example.org\"}]}"))
+           .andExpect(status().isConflict())
+           .andExpect(status().reason("emailConnector.drafts.changedElsewhere"));
+  }
+
+  /**
    * A scheduled draft's lock reaches the composer as 409 on its save, and a draft being
    * sent refuses its discard with 409.
    *

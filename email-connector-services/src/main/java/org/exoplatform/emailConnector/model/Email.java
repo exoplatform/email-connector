@@ -22,6 +22,7 @@ import java.util.List;
 import org.exoplatform.emailConnector.constant.MessageKind;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import lombok.AllArgsConstructor;
@@ -241,4 +242,13 @@ public class Email {
   // On a bounce, the addresses that could not be reached, as the report names them.
   @JsonProperty(access = JsonProperty.Access.READ_ONLY)
   private List<String>         bouncedRecipients;
+
+  // On the answer to a draft's save only (EXO-98514): true when the save was NOT written,
+  // the draft having changed since the text it was made from was read -- by EVA, or in
+  // another window. The rest of the answer is then the draft as it stands. The revision
+  // cannot say it: two writers that read the same draft send the same one. Never stored,
+  // and absent from every other read.
+  @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private Boolean              changedElsewhere;
 }

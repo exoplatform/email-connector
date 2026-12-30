@@ -66,6 +66,7 @@ import static org.mockito.Mockito.RETURNS_DEFAULTS;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -331,6 +332,9 @@ public class EmailBoxServiceTest {
 
   @MockitoBean
   private EmailFavoriteService    emailFavoriteService;
+
+  @MockitoBean
+  private SenderLogoWebSocketService senderLogoWebSocketService;
 
   @MockitoBean
   private EmailSignatureService   emailSignatureService;
@@ -10558,12 +10562,38 @@ public class EmailBoxServiceTest {
     verify(emailBoxStorage).deleteEmailsByIds(List.of(9L));
   }
 
+  /**
+   * A send that names no revision -- a page opened before composers sent one -- carries
+   * what is on screen and is written past the stored revision, or the mail that goes out
+   * and the row that is kept would say different things.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
   @Test
   void theRevisionGuardNeverDropsTheTextASendIsCarrying() throws Exception {
-    // Everywhere else a save at a revision the row has already reached is a late
-    // autosave and is dropped. A send is not that: it carries what is on screen at the
-    // moment the button was pressed, so it is forced past the stored revision -- or
-    // the mail that goes out and the row that is kept would say different things.
+    givenAUsableMailbox();
+    when(emailConnectorService.getEmailConnector(anyLong())).thenReturn(emailConnector());
+    givenADraftsFolder();
+    Email stored = storedDraft();
+    stored.setDraftRevision(7L);
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(stored);
+    try (MockedStatic<Transport> transportMock = mockStatic(Transport.class)) {
+      emailBoxService.sendDraft(draft("draft-1"), TEST_USER);
+    }
+    ArgumentCaptor<Email> written = ArgumentCaptor.forClass(Email.class);
+    verify(emailBoxStorage).saveDraft(written.capture());
+    assertEquals(8L, written.getValue().getDraftRevision());
+  }
+
+  /**
+   * EXO-98514 -- a send made from an older text than the stored one is refused before
+   * anything is saved, claimed or sent: its writer has not seen what EVA, or another
+   * window, wrote since. One made from the text that stands goes out.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aSendMadeFromAnOlderTextIsRefusedAndNothingLeaves() throws Exception {
     givenAUsableMailbox();
     when(emailConnectorService.getEmailConnector(anyLong())).thenReturn(emailConnector());
     givenADraftsFolder();
@@ -10573,11 +10603,103 @@ public class EmailBoxServiceTest {
     Email draft = draft("draft-1");
     draft.setDraftRevision(7L);
     try (MockedStatic<Transport> transportMock = mockStatic(Transport.class)) {
+      ScheduledSendConflictException refused = assertThrows(ScheduledSendConflictException.class,
+                                                            () -> emailBoxService.sendDraft(draft, TEST_USER));
+      assertEquals("emailConnector.drafts.changedElsewhere", refused.getMessage());
+      transportMock.verifyNoInteractions();
+      verify(emailBoxStorage, never()).saveDraft(any(Email.class));
+      verify(emailBoxStorage, never()).updateDraftState(anyString(), anyString(), any());
+
+      draft.setDraftRevision(8L);
       emailBoxService.sendDraft(draft, TEST_USER);
+      transportMock.verify(() -> Transport.send(any(Message.class)));
     }
-    ArgumentCaptor<Email> written = ArgumentCaptor.forClass(Email.class);
-    verify(emailBoxStorage).saveDraft(written.capture());
-    assertEquals(8L, written.getValue().getDraftRevision());
+  }
+
+  /**
+   * EXO-98514 -- a schedule, and a send with an Undo which freezes the draft the same way,
+   * made from an older text are refused before the draft is written or frozen.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aScheduleMadeFromAnOlderTextIsRefusedAndNothingIsFrozen() throws Exception {
+    givenAUsableMailbox();
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(storedDraft());
+    Email draft = draft("draft-1");
+    draft.setDraftRevision(2L);
+    ScheduledSendConflictException refused = assertThrows(ScheduledSendConflictException.class,
+                                                          () -> emailBoxService.scheduleDraft(draft, TEST_USER, saved -> {
+                                                            throw new AssertionError("nothing may be scheduled");
+                                                          }));
+    assertEquals("emailConnector.drafts.changedElsewhere", refused.getMessage());
+    verify(emailBoxStorage, never()).saveDraft(any(Email.class));
+  }
+
+  /**
+   * EXO-98514 -- the stored text sent as it is (EVA's send) or scheduled as it is reads the
+   * row twice under the draft's lock, and is never taken for an older text.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void theStoredTextIsNeverTakenForAnOlderOne() throws Exception {
+    givenAUsableMailbox();
+    when(emailConnectorService.getEmailConnector(anyLong())).thenReturn(emailConnector());
+    givenADraftsFolder();
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenAnswer(invocation -> {
+      Email row = storedDraft();
+      row.setMailRemoteId(null);
+      return row;
+    });
+    EmailScheduledSend created = new EmailScheduledSend();
+    assertSame(created, emailBoxService.scheduleDraftAsStored("draft-1", TEST_USER, null, saved -> created));
+    try (MockedStatic<Transport> transportMock = mockStatic(Transport.class)) {
+      emailBoxService.sendDraftAsStored("draft-1", TEST_USER, null);
+      transportMock.verify(() -> Transport.send(any(Message.class)));
+    }
+  }
+
+  /**
+   * EXO-98514 -- a save that was written is told to the user's pages with the revision the
+   * draft now stands at; a dropped one is told to nobody and uploads nothing, the text that
+   * stands being its own writer's to push.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aWrittenSaveIsToldToTheUsersPagesAndADroppedOneIsNot() throws Exception {
+    givenAUsableMailbox();
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(storedDraft());
+    Email written = storedDraft();
+    written.setDraftRevision(3L);
+    when(emailBoxStorage.saveDraft(any(Email.class))).thenReturn(written);
+    emailBoxService.saveDraft(draft("draft-1"), TEST_USER, false);
+    verify(senderLogoWebSocketService).draftChanged(TEST_USER, "draft-1", 3L);
+
+    Email dropped = storedDraft();
+    dropped.setDraftRevision(4L);
+    dropped.setDraftState(DraftState.DIRTY);
+    dropped.setChangedElsewhere(true);
+    when(emailBoxStorage.saveDraft(any(Email.class))).thenReturn(dropped);
+    assertSame(dropped, emailBoxService.saveDraft(draft("draft-1"), TEST_USER, true));
+    verifyNoMoreInteractions(senderLogoWebSocketService);
+    verify(userEmailSettingService, never()).connect(anyString(), anyString());
+  }
+
+  /**
+   * EXO-98514 -- a file taken off a draft is a change of it like any other: the pages open
+   * on it are told.
+   *
+   * @throws Exception when the mocked mail plumbing misbehaves
+   */
+  @Test
+  void aFileTakenOffADraftIsToldToTheUsersPages() throws Exception {
+    givenAUsableMailbox();
+    when(emailBoxStorage.removeDraftAttachment(TEST_USER, "draft-1", 5L)).thenReturn(true);
+    when(emailBoxStorage.getDraftByLocalId(TEST_USER, "draft-1")).thenReturn(storedDraft());
+    emailBoxService.removeDraftAttachment("draft-1", TEST_USER, 5L);
+    verify(senderLogoWebSocketService).draftChanged(TEST_USER, "draft-1", 2L);
   }
 
   @Test
@@ -12055,7 +12177,7 @@ public class EmailBoxServiceTest {
                      null,
                      null,
                      null, null, false, null, null, null,
-                     false, null, null, false, null, null, null, null, null, null, null, null);
+                     false, null, null, false, null, null, null, null, null, null, null, null, null);
   }
 
   private EmailConnector emailConnector() {

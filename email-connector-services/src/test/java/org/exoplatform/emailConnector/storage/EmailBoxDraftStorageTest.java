@@ -222,6 +222,46 @@ public class EmailBoxDraftStorageTest {
   }
 
   /**
+   * EXO-98514 -- two writers of one draft, by the revisions they really send: a composer
+   * that read revision 1 and EVA's tool both send 2. The composer's save is not written and
+   * says so with EVA's text, and saving again from the same reading is refused again, so
+   * her text is never replaced unseen. The revision answered is the one sent: only the mark
+   * tells the composer.
+   */
+  @Test
+  void aSaveMadeFromAnOlderTextIsNotWrittenAndSaysSoAsOftenAsItIsTried() {
+    emailBoxStorage.saveDraft(draft("draft-two-writers", 1L, "my text"));
+    Email evas = emailBoxStorage.saveDraft(draft("draft-two-writers", 2L, "EVA's text"));
+    assertNull(evas.getChangedElsewhere(), "a save that was written says nothing");
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      Email dropped = emailBoxStorage.saveDraft(draft("draft-two-writers", 2L, "my text, one more word"));
+      assertEquals(Boolean.TRUE, dropped.getChangedElsewhere());
+      assertEquals(Long.valueOf(2L), dropped.getDraftRevision());
+      assertEquals("EVA's text", dropped.getContent().getBody());
+    }
+
+    Email reloaded = emailBoxStorage.getDraftByLocalId(USERNAME, "draft-two-writers");
+    assertEquals("EVA's text", reloaded.getContent().getBody());
+    assertNull(reloaded.getChangedElsewhere(), "the mark is an answer to a save, never a state of the draft");
+  }
+
+  /**
+   * EXO-98514 -- once its writer has seen the other text and keeps their own, the save made
+   * from that reading is written.
+   */
+  @Test
+  void aSaveMadeFromTheTextThatStandsIsWritten() {
+    emailBoxStorage.saveDraft(draft("draft-chosen", 1L, "my text"));
+    emailBoxStorage.saveDraft(draft("draft-chosen", 2L, "EVA's text"));
+
+    Email kept = emailBoxStorage.saveDraft(draft("draft-chosen", 3L, "my text, kept"));
+
+    assertNull(kept.getChangedElsewhere());
+    assertEquals("my text, kept", emailBoxStorage.getDraftByLocalId(USERNAME, "draft-chosen").getContent().getBody());
+  }
+
+  /**
    * The upload bookkeeping, the second of the three draft writers: it takes the
    * same fetch-mutate-save shape and so had the same defect, one server round trip
    * further along where it would have been read as a failed push.
