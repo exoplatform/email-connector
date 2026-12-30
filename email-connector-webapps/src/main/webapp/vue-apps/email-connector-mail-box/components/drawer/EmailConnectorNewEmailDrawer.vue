@@ -2638,10 +2638,7 @@ export default {
         // the field's business and stop here.
         this.email.to = this.toAddresses(this.to);
         this.email.cc = this.toAddresses(this.cc);
-        this.email.bcc = [
-          ...(this.email.bcc || []),
-          ...this.toAddresses(this.bcc)
-        ];
+        this.email.bcc = this.toAddresses(this.bcc);
         // Before the no-subject question, whose answer hands this very payload back.
         this.email.readReceiptRequested = !!this.readReceiptRequested;
         if (!this.email.subject) {
