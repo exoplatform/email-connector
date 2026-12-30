@@ -289,9 +289,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           {{ $t('emailConnector.mailBox.automations.proposal.open') }}
         </a>
         <!-- The hand-overs are inline links, as the panel writes its inline actions. -->
-        <div v-if="(waiting && actions) || fixable" class="mt-1">
+        <div v-if="adjustable || fixable" class="mt-1">
           <a
-            v-if="waiting && actions"
+            v-if="adjustable"
             :aria-disabled="!!busy"
             :class="busy ? 'text--disabled' : 'primary--text'"
             class="text-caption"
@@ -481,6 +481,13 @@ export default {
      */
     itemsOpener() {
       return this.proposal.itemsDecided && this.actions?.openToDecide ? this.actions : null;
+    },
+    /**
+     * @returns {Boolean} whether the card hands the waiting call to the chat: with the AI
+     *          glue, and never items accepted one by one when it can't open the assistant
+     */
+    adjustable() {
+      return !!(this.waiting && this.actions && (!this.proposal.itemsDecided || this.itemsOpener));
     },
     /**
      * @returns {Boolean} whether the card offers Fix it in the chat: a failed call, with the AI glue
