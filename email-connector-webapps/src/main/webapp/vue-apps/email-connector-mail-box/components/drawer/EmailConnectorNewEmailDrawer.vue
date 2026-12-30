@@ -499,8 +499,13 @@ function newDraftSession() {
     // A send or a schedule of it is under way: it finishes on this session, whatever the
     // composer shows by then. left is the text the composer held when it was closed, or
     // opened on another mail, meanwhile: what is kept should the mail not go.
+    // askedSignature is what was on screen at the click, as the editor shows it.
     sending: false,
     left: null,
+    askedSignature: null,
+    // The draft was found deleted, or sent elsewhere, since the last click on Send: a send
+    // under way does not go out as a new mail.
+    gone: false,
     // The composer's signature at that revision: anything else on screen is the user's
     // writing since.
     readSignature: null,
@@ -2428,6 +2433,7 @@ export default {
           if (!session.conflict?.asking) {
             session.readSignature = this.withShownBody(session.readSignature);
           }
+          session.askedSignature = session.askedSignature && this.withShownBody(session.askedSignature);
           const editor = this.$refs.emailContent?.editor;
           const taken = !!this.quoteSource && !!editor;
           this.quoteBaseline = taken ? quotedOriginalOf(editor.getData()) : null;
@@ -2668,8 +2674,9 @@ export default {
       const saved = await this.$emailConnectorMailBoxService.saveDraft(payload, push);
       if (!saved && closing && session.localId && snapshot.signature !== session.readSignature) {
         // Deleted or sent elsewhere, and closed on words stored nowhere (EXO-98514). An
-        // untouched text is not brought back.
+        // untouched text is not brought back. Kept: nothing of it is left to store.
         this.keepAsNewDraft(session, snapshot);
+        session.left = null;
       }
       if (!saved?.changedElsewhere) {
         this.applySavedDraft(session, saved, snapshot, previousState, push, push && !closing);
@@ -2732,6 +2739,7 @@ export default {
         // nothing to save, and the words in front of them would go. Cleared, the very
         // next save writes them as a new draft of their own, which is the only honest
         // answer when the two versions can no longer be reconciled.
+        session.gone = !!session.localId;
         session.localId = null;
         session.state = null;
         if (session.conflict?.asking) {
@@ -3241,13 +3249,17 @@ export default {
     },
     /**
      * Refuses a send or a schedule whose draft was given another text, or put to the user's
-     * choice, since they asked for it.
+     * choice, since they asked for it, or is gone: sent from another window, it would leave
+     * twice.
      *
      * @param {object} session - the draft session it was asked in
      * @param {number} generation - the session's generation at the click
      * @returns {void}
      */
     requireTextAsked(session, generation) {
+      if (session.gone) {
+        throw new Error('The draft is gone');
+      }
       if (generation !== session.generation || session.conflict?.asking) {
         throw Object.assign(new Error('The draft changed'), {code: DRAFT_CHANGED_ELSEWHERE});
       }
@@ -3261,9 +3273,12 @@ export default {
      */
     askToSend(mail) {
       const session = this.draftSession;
+      const snapshot = this.snapshotDraft();
       session.sending = true;
+      session.gone = false;
+      session.askedSignature = snapshot.signature;
       this.cancelDraftTimers();
-      return {session, generation: session.generation, snapshot: this.snapshotDraft(), mail};
+      return {session, generation: session.generation, snapshot, mail};
     },
     /**
      * Sends or schedules what was asked from the revision the writes in flight leave, when
@@ -3325,9 +3340,12 @@ export default {
      * @param {object} asked - what was sent (askToSend)
      * @returns {void}
      */
-    closeSent({session, snapshot}) {
+    closeSent({session}) {
       const last = session.left || (this.isLeft(session) ? null : this.snapshotDraft());
-      if (last && last.signature !== snapshot.signature) {
+      // The subject, the text and the recipients: the name it goes out in may be set by the
+      // composer itself.
+      const words = signature => JSON.stringify(JSON.parse(signature).slice(0, 5));
+      if (last && words(last.signature) !== words(session.askedSignature)) {
         this.keepAsNewDraft(session, last);
       }
       session.sending = false;
@@ -3533,9 +3551,12 @@ export default {
      */
     sendWithoutSubject(email) {
       const {session, generation} = this.subjectAsked || {};
-      if (session === this.draftSession && generation === session.generation) {
+      if (!session || this.isLeft(session)) {
+        return;
+      }
+      if (generation === session.generation) {
         this.sendEmail(email);
-      } else if (session === this.draftSession) {
+      } else {
         this.onDraftChangedRefusal({code: DRAFT_CHANGED_ELSEWHERE});
       }
     },
@@ -3892,9 +3913,12 @@ export default {
           message: this.$t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.scheduleMessage'),
           okLabel: this.$t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.button.schedule'),
           onConfirm: () => {
-            if (asked === this.draftSession && generation === asked.generation) {
+            if (this.isLeft(asked)) {
+              return;
+            }
+            if (generation === asked.generation) {
               this.scheduleEmail(scheduledDate, timeZone, true);
-            } else if (asked === this.draftSession) {
+            } else {
               this.onDraftChangedRefusal({code: DRAFT_CHANGED_ELSEWHERE});
             }
           },
