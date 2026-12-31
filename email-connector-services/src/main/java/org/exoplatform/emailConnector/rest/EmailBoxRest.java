@@ -2529,22 +2529,26 @@ public class EmailBoxRest {
    *
    * @param request the caller
    * @param draftLocalId the draft's local id
+   * @param readRevision the revision of the text the caller was shown, may be null
    * @return the mail as it now stands: SENT when it went out
    */
   @PostMapping("/scheduled/{draftLocalId}/send")
   @Secured("users")
   @Operation(summary = "Sends a scheduled mail now", method = "POST",
-             description = "Sends a scheduled mail at once, or retries one that failed or whose sending could not be confirmed (the caller decides: a retry of an uncertain mail may deliver it twice). It takes the same claim as the dispatcher, so of the two racing only one sends. Answers the mail as it now stands -- status SENT when it went out, else its status and reason code -- 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending).")
+             description = "Sends a scheduled mail at once, or retries one that failed or whose sending could not be confirmed (the caller decides: a retry of an uncertain mail may deliver it twice). It takes the same claim as the dispatcher, so of the two racing only one sends. Answers the mail as it now stands -- status SENT when it went out, else its status and reason code -- 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending), or when readRevision is given and the text was changed since (emailConnector.drafts.changedElsewhere): nothing is sent then.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
-      @ApiResponse(responseCode = "409", description = "Being sent, or sent"), })
+      @ApiResponse(responseCode = "409", description = "Being sent, or sent, or changed since it was read"), })
   public ScheduledEmail sendScheduledEmailNow(HttpServletRequest request,
                                               @Parameter(description = "The draft's local id", required = true)
                                               @PathVariable("draftLocalId")
-                                              String draftLocalId) {
+                                              String draftLocalId,
+                                              @Parameter(description = "The revision of the text the caller was shown; without it the mail is sent as it is stored")
+                                              @RequestParam(name = "readRevision", required = false)
+                                              Long readRevision) {
     try {
-      return emailScheduledSendService.sendNow(draftLocalId, request.getRemoteUser());
+      return emailScheduledSendService.sendNow(draftLocalId, readRevision, request.getRemoteUser());
     } catch (IllegalAccessException e) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     } catch (ObjectNotFoundException e) {

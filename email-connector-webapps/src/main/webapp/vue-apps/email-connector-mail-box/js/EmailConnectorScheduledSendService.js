@@ -226,10 +226,13 @@ export function cancelScheduledEmail(draftLocalId) {
  * answer comes once the mail server answered, which can take minutes.
  *
  * @param {String} draftLocalId the draft's local id
+ * @param {Number} readRevision the revision of the text on screen, which the server refuses
+ *          to send a newer text than; nothing where no text is shown
  * @returns {Promise<Object>} the mail as it now stands, status SENT when it went out
  */
-export function sendScheduledEmailNow(draftLocalId) {
-  return fetch(`${SCHEDULED_REST}/${encodeURIComponent(draftLocalId)}/send`, {
+export function sendScheduledEmailNow(draftLocalId, readRevision) {
+  const read = readRevision ? `?readRevision=${readRevision}` : '';
+  return fetch(`${SCHEDULED_REST}/${encodeURIComponent(draftLocalId)}/send${read}`, {
     credentials: 'include',
     method: 'POST'
   }).then(resp => (resp?.ok ? resp.json() : refusal(resp, 'Error when sending the scheduled email')));

@@ -13086,12 +13086,15 @@ public class EmailBoxService {
    * mail stays scheduled, so it is never sent half-edited, nor lost between a cancel and
    * a new schedule.
    * <p>
-   * {@code takeSchedule} runs first, inside the transaction: it takes the schedule row
-   * (a conditional write that holds the row's lock until the transaction ends, see
-   * {@code EmailScheduledSendStorage#takeForEdit}) or refuses -- the mail is being sent,
-   * was sent, or its sending could not be confirmed -- and then nothing is written. A
-   * dispatcher's claim of the row waits for the commit and reads the new content; a
-   * rollback leaves the draft as it was, files included.
+   * {@code takeSchedule} runs first, as the transaction's first statement: it takes the
+   * schedule row (a conditional write that holds the row's lock until the transaction
+   * ends, see {@code EmailScheduledSendStorage#takeForEdit}) or refuses -- the mail is
+   * being sent, was sent, or its sending could not be confirmed -- and then nothing is
+   * written. Another edit of the same mail, from any node, is waited for, and the draft
+   * read next is the one it committed: an edit made from the text before it is refused
+   * (EXO-98514). A dispatcher's claim of the row waits for the commit and reads the new
+   * content; a refusal or a rollback leaves the draft and its schedule as they were,
+   * files included.
    * <p>
    * The checks are the scheduling's: the files the draft keeps must be readable, the
    * total must fit the size a message may carry, an upload must still be there. New
@@ -13112,7 +13115,8 @@ public class EmailBoxService {
    *           {@code emailConnector.drafts.attach.uploadGone},
    *           {@code emailConnector.drafts.attach.unknown} or
    *           {@code emailConnector.drafts.send.attachmentGone}
-   * @throws ScheduledSendConflictException from {@code takeSchedule}
+   * @throws ScheduledSendConflictException from {@code takeSchedule}, or when the edit was
+   *           made from an older text than the stored one
    * @throws SendModeMissingException when the mail is to go out in the owner's name and
    *           her consent does not cover it (EXO-90584); {@link SendModeUnavailableException}
    *           when that name cannot be used now or is unknown -- nothing is changed then
@@ -13122,11 +13126,6 @@ public class EmailBoxService {
                                     List<Long> removedAttachmentIds,
                                     String username,
                                     ScheduleTaker takeSchedule) throws IllegalAccessException, ObjectNotFoundException {
-    UserEmailSetting userEmailSetting = userEmailSettingService.getUserEmailSetting(username);
-    if (userEmailSetting.getEmailConnectorId() == null
-        || !userEmailSettingService.canConnect(Long.parseLong(userEmailSetting.getEmailConnectorId()), username)) {
-      throw new IllegalAccessException(String.format(USER_NOT_ALLOWED_FOR_SAVE_DRAFT_MESSAGE, username));
-    }
     if (draft == null || StringUtils.isBlank(draft.getDraftLocalId())) {
       throw new IllegalArgumentException("emailConnector.drafts.send.localIdMandatory");
     }
@@ -13134,6 +13133,14 @@ public class EmailBoxService {
     ReentrantLock lock = draftLocks.computeIfAbsent(draftLockKey(username, draftLocalId), key -> new ReentrantLock());
     lock.lock();
     try {
+      // The schedule row first, before anything is read: an edit still open is waited for,
+      // so what is read next is what it committed, whatever the isolation level.
+      takeSchedule.take();
+      UserEmailSetting userEmailSetting = userEmailSettingService.getUserEmailSetting(username);
+      if (userEmailSetting.getEmailConnectorId() == null
+          || !userEmailSettingService.canConnect(Long.parseLong(userEmailSetting.getEmailConnectorId()), username)) {
+        throw new IllegalAccessException(String.format(USER_NOT_ALLOWED_FOR_SAVE_DRAFT_MESSAGE, username));
+      }
       Email stored = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
       if (stored == null) {
         throw new ObjectNotFoundException("emailConnector.drafts.send.gone");
@@ -13143,9 +13150,6 @@ public class EmailBoxService {
       String sendMode = draftSendModeAfterSave(draft, stored);
       resolveSendIdentity(username, stored.getSendDelegationId(), sendMode);
       requireReadAsItStands(draft, stored);
-      // The schedule row first: past this line no dispatcher can claim the mail until
-      // the edit is committed, and a refusal here has written nothing.
-      takeSchedule.take();
       List<EmailAttachment> kept = emailBoxStorage.getDraftAttachments(username, draftLocalId);
       Set<Long> removed = removedAttachmentIds == null ? Set.of() : new HashSet<>(removedAttachmentIds);
       Set<Long> onDraft = kept.stream().map(EmailAttachment::getId).collect(Collectors.toSet());

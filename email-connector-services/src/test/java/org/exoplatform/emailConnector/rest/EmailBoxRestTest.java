@@ -1971,12 +1971,15 @@ public class EmailBoxRestTest {
     mockMvc.perform(delete(EMAIL_BOX_PATH + "/scheduled/draft-1").with(testSimpleUser())).andExpect(status().isNoContent());
     verify(emailScheduledSendService).cancel("draft-1", SIMPLE_USER);
     mockMvc.perform(post(EMAIL_BOX_PATH + "/scheduled/draft-1/send").with(testSimpleUser())).andExpect(status().isOk());
-    verify(emailScheduledSendService).sendNow("draft-1", SIMPLE_USER);
+    verify(emailScheduledSendService).sendNow("draft-1", null, SIMPLE_USER);
+    mockMvc.perform(post(EMAIL_BOX_PATH + "/scheduled/draft-1/send").param("readRevision", "4").with(testSimpleUser()))
+           .andExpect(status().isOk());
+    verify(emailScheduledSendService).sendNow("draft-1", 4L, SIMPLE_USER);
 
     doThrow(new ObjectNotFoundException("gone")).when(emailScheduledSendService).cancel("gone", SIMPLE_USER);
     mockMvc.perform(delete(EMAIL_BOX_PATH + "/scheduled/gone").with(testSimpleUser())).andExpect(status().isNotFound());
     doThrow(new ScheduledSendConflictException(ScheduledSendConflictException.SENDING)).when(emailScheduledSendService)
-                                                                                        .sendNow("busy", SIMPLE_USER);
+                                                                                        .sendNow("busy", null, SIMPLE_USER);
     mockMvc.perform(post(EMAIL_BOX_PATH + "/scheduled/busy/send").with(testSimpleUser())).andExpect(status().isConflict());
     doThrow(new ScheduledSendConflictException(ScheduledSendConflictException.SENDING)).when(emailScheduledSendService)
                                                                                         .cancel("busy", SIMPLE_USER);

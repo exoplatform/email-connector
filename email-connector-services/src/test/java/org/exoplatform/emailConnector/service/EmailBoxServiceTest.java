@@ -4132,8 +4132,8 @@ public class EmailBoxServiceTest {
 
   /**
    * EXO-90584 -- an edit of a scheduled mail may change the name it goes out in: the
-   * name it is left in is checked against the owner's consent before the schedule is
-   * taken or anything written, and saved with the text.
+   * name it is left in is checked against the owner's consent before anything is
+   * written, and saved with the text.
    *
    * @throws Exception when the mocked mail plumbing misbehaves
    */
@@ -4150,7 +4150,6 @@ public class EmailBoxServiceTest {
     asHer.setSendMode("AS");
 
     assertThrows(SendModeMissingException.class, () -> emailBoxService.updateScheduledDraft(asHer, null, TEST_USER, taker));
-    verify(taker, never()).take();
     verify(emailBoxStorage, never()).saveDraft(any(Email.class));
 
     when(emailDelegationService.checkSendMode(TEST_USER, 100L, SendMode.ON_BEHALF)).thenReturn(ownersIdentity(SendMode.ON_BEHALF, null));
@@ -4161,7 +4160,7 @@ public class EmailBoxServiceTest {
     ArgumentCaptor<Email> written = ArgumentCaptor.forClass(Email.class);
     verify(emailBoxStorage).saveDraft(written.capture());
     assertEquals("ON_BEHALF", written.getValue().getSendMode());
-    verify(taker).take();
+    verify(taker, times(2)).take();
   }
 
   /**
@@ -18347,8 +18346,10 @@ public class EmailBoxServiceTest {
 
   /**
    * EXO-98514 -- an edit of a scheduled mail made from an older text than the one it has is
-   * refused before the schedule row is taken or anything is written; made from that text,
-   * it is written.
+   * refused before anything is written; made from that text, it is written. The schedule row
+   * is taken before anything is read, the mailbox included: the edit another window still
+   * has open is waited for, and its text is the one compared. The transaction gives the row
+   * back on any refusal.
    *
    * @throws Exception when the mocked mail plumbing misbehaves
    */
@@ -18364,13 +18365,24 @@ public class EmailBoxServiceTest {
     assertEquals(ScheduledSendConflictException.CHANGED_ELSEWHERE,
                  assertThrows(ScheduledSendConflictException.class,
                               () -> emailBoxService.updateScheduledDraft(edited, List.of(7L), TEST_USER, taker)).getMessage());
-    verify(taker, never()).take();
+    InOrder order = inOrder(taker, userEmailSettingService, emailBoxStorage);
+    order.verify(taker).take();
+    order.verify(userEmailSettingService).getUserEmailSetting(TEST_USER);
+    order.verify(emailBoxStorage).getDraftByLocalId(TEST_USER, "draft-1");
+    assertEquals(List.of(Exception.class),
+                 List.of(EmailBoxService.class.getMethod("updateScheduledDraft",
+                                                         Email.class,
+                                                         List.class,
+                                                         String.class,
+                                                         EmailBoxService.ScheduleTaker.class)
+                                              .getAnnotation(org.springframework.transaction.annotation.Transactional.class)
+                                              .rollbackFor()));
     verify(emailBoxStorage, never()).removeDraftAttachment(anyString(), anyString(), anyLong());
     verify(emailBoxStorage, never()).saveDraft(any(Email.class));
 
     edited.setDraftRevision(stored.getDraftRevision() + 1);
     emailBoxService.updateScheduledDraft(edited, null, TEST_USER, taker);
-    verify(taker).take();
+    verify(taker, times(2)).take();
     verify(emailBoxStorage).saveDraft(any(Email.class));
   }
 

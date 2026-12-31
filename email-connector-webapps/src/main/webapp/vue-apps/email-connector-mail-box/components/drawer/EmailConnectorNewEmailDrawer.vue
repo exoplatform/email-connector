@@ -4081,12 +4081,13 @@ export default {
      *          the mail to edit, and its full row when the caller holds it
      * @param {object} [asked] - the edit this one goes on from (askScheduledEdit): not
      *          opened when the user left it meanwhile
-     * @returns {Promise<void>} resolved once the composer is open, or the user told
+     * @returns {Promise<Boolean>} true once the composer is open or left, false when the mail
+     *          could not be read (the user told, unless an answer to `asked` says it)
      */
     async editScheduledEmail(scheduled, asked) {
       const draftLocalId = scheduled?.draftLocalId;
       if (!draftLocalId) {
-        return;
+        return false;
       }
       let draft = scheduled.draft?.content ? scheduled.draft : null;
       if (!draft && scheduled.threadId) {
@@ -4098,11 +4099,13 @@ export default {
         }
       }
       if (asked && this.isLeft(asked.session)) {
-        return;
+        return true;
       }
       if (!draft) {
-        this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.scheduled.edit.notFound'), 'info');
-        return;
+        if (!asked) {
+          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.scheduled.edit.notFound'), 'info');
+        }
+        return false;
       }
       if (asked) {
         this.keepTypedSinceAsked(asked);
@@ -4115,6 +4118,7 @@ export default {
         timeZone: scheduled.timeZone || draft.scheduledTimeZone || null,
         removedIds: [],
       };
+      return true;
     },
     /**
      * The picker's check: a new time for the scheduled mail being edited, with the
@@ -4216,8 +4220,9 @@ export default {
     },
     /**
      * Sends the scheduled mail now, as it stands on screen: the edits are written first,
-     * in the same single step as Update, then the mail is sent. The answer comes once
-     * the mail server answered, which may take a moment.
+     * in the same single step as Update, then the mail is sent, unless its text was changed
+     * elsewhere since this composer read or wrote it (EXO-98514). The answer comes once the
+     * mail server answered, which may take a moment.
      *
      * @returns {Promise<void>} resolved once sent, refused or given up
      */
@@ -4232,7 +4237,8 @@ export default {
         return;
       }
       try {
-        const result = await this.$emailConnectorMailBoxService.sendScheduledEmailNow(edit.draftLocalId);
+        const result = await this.$emailConnectorMailBoxService.sendScheduledEmailNow(edit.draftLocalId,
+          asked.session.revision);
         if (result?.status === 'SENT') {
           this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.scheduled.sendNow.success'), 'success');
           this.$root.$emit('email-sent');
@@ -4264,8 +4270,7 @@ export default {
         asked.written = await this.$emailConnectorMailBoxService.updateScheduledEmailContent(edit.draftLocalId,
           this.scheduledEditPayload(), edit.removedIds, null, null);
         edit.removedIds = [];
-        // Written by this composer, to a revision it does not know.
-        asked.session.revision = 0;
+        asked.session.revision = asked.written?.draftRevision || 0;
         asked.snapshot = null;
         return true;
       } catch (error) {
@@ -4349,8 +4354,9 @@ export default {
         }
       } else {
         sayReason();
-        if (asked.written) {
-          await this.editScheduledEmail(asked.written, asked);
+        if (asked.written && !(await this.editScheduledEmail(asked.written, asked))) {
+          // Its edits are the mail's by now, and its uploads are released: nothing to edit here.
+          this.finishScheduledEdit(asked);
         }
         return;
       }
