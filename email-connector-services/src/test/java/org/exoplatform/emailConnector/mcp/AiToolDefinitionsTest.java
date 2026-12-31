@@ -251,40 +251,37 @@ class AiToolDefinitionsTest {
   }
 
   /**
-   * EXO-90585 -- the approval card of each sending tool shows the identity argument as
-   * given, and says what an empty one and each of the three words mean: the card is
-   * drawn from the arguments before the tool runs, so it is where the user sees in whose
-   * name the mail leaves. The bundle ships in the webapp module, next door. The
-   * English text is Crowdin's source, which the POs reword, so the test checks what the
-   * card must carry rather than its sentence.
+   * EXO-98516 -- a mail filter is approved on its own card only: when that card isn't
+   * there, the chat's card shows the reason this add-on words for the tool. Without it,
+   * Approve is disabled and nothing says why. No question of the chat's card is left
+   * here: it has the same title as among the requests to decide.
    *
    * @throws Exception when the bundle cannot be read
    */
   @Test
-  void theApprovalCardOfEachSendingToolShowsTheIdentity() throws Exception {
+  void aMailFilterWithoutItsCardSaysWhyItCannotBeApproved() throws Exception {
     // Surefire runs in the module's basedir and says so; an IDE run from the repository
     // root does not, so the path starts from basedir whenever it is given.
-    java.nio.file.Path bundle = java.nio.file.Path.of(System.getProperty("basedir", "."),
-                                                      "..",
-                                                      "email-connector-webapps",
-                                                      "src",
-                                                      "main",
-                                                      "resources",
-                                                      "locale",
-                                                      "portlet",
-                                                      "AiAgentChat_en.properties");
-    assertTrue(java.nio.file.Files.isRegularFile(bundle), bundle.toAbsolutePath().toString());
-    java.util.Properties texts = new java.util.Properties();
-    try (java.io.Reader reader = java.nio.file.Files.newBufferedReader(bundle, java.nio.charset.StandardCharsets.UTF_8)) {
-      texts.load(reader);
-    }
-    for (String name : SENDING_TOOLS) {
-      String text = texts.getProperty("AiAgentChat.tool.confirm." + name);
-      assertTrue(text != null && text.contains("<strong>{identity}</strong>"), name + ": " + text);
-      assertTrue(text.contains("<strong>{mailbox}</strong>"), name + ": " + text);
-      // what an empty identity and each of the three words mean
-      for (String meaning : java.util.List.of("empty", "me:", "owner_on_behalf:", "owner:")) {
-        assertTrue(text.contains(meaning), name + " must explain '" + meaning + "': " + text);
+    java.nio.file.Path bundles = java.nio.file.Path.of(System.getProperty("basedir", "."),
+                                                       "..",
+                                                       "email-connector-webapps",
+                                                       "src",
+                                                       "main",
+                                                       "resources",
+                                                       "locale",
+                                                       "portlet");
+    for (String language : java.util.List.of("en", "fr")) {
+      java.util.Properties texts = new java.util.Properties();
+      try (java.io.Reader reader = java.nio.file.Files.newBufferedReader(bundles.resolve("AiAgentChat_" + language + ".properties"),
+                                                                         java.nio.charset.StandardCharsets.UTF_8)) {
+        texts.load(reader);
+      }
+      for (String name : java.util.List.of("create_mail_filter", "set_mail_filter_enabled", "delete_mail_filter")) {
+        String reason = texts.getProperty("AiAgentChat.tool.ownCardMissing." + name);
+        assertTrue(reason != null && !reason.isBlank(), language + " " + name);
+      }
+      for (String name : SENDING_TOOLS) {
+        assertTrue(!texts.containsKey("AiAgentChat.tool.confirm." + name), language + " " + name);
       }
     }
   }
