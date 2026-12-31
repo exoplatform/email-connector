@@ -357,6 +357,11 @@ export default {
       if (!resolvedId) {
         throw new Error('Upload failed');
       }
+      if (entry.removed) {
+        // Removed while it was going up: released, and nothing stored.
+        this.$uploadService.deleteUpload(resolvedId);
+        return;
+      }
       entry.uploadId = resolvedId;
       if (this.persist) {
         const stored = await this.persist(entry, session);
@@ -406,7 +411,10 @@ export default {
         this.items.splice(index, 1);
         this.sync();
       }
-      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+      // A file the user removed has nothing left to report.
+      if (!entry?.removed) {
+        this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+      }
     },
     // Takes a file off the composed mail. Where it goes depends on where it got to: a
     // file already on the draft is removed through the draft (and its bytes recorded
@@ -417,11 +425,16 @@ export default {
     // recoverable; a chip that lingers under a click is not.
     removeAttachment(index) {
       const attachment = this.items[index];
+      if (attachment) {
+        // Read by what is still under way for this file, which then keeps nothing of it.
+        attachment.removed = true;
+      }
       if (attachment && attachment.stored && this.unpersist) {
         this.unpersist(attachment).catch(() => {
           this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
         });
-      } else if (attachment && attachment.uploadId) {
+      } else if (attachment && attachment.uploadId && !attachment.uploading) {
+        // Not while the draft is taking it: the store is followed by its removal.
         this.$uploadService.deleteUpload(attachment.uploadId);
       }
       this.items.splice(index, 1);

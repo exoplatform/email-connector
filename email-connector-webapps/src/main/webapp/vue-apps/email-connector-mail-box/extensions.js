@@ -316,7 +316,7 @@ async function initConnectorsMailBox(exoi18n, opening) {
     const parent = document.createElement('div');
     parent.id = appId;
     document.querySelector('#vuetify-apps').appendChild(parent);
-    await initConnectorsDrawerApp(appId, exoi18n, eXo.env.portal.maxFileSize).catch(error => {
+    await initConnectorsDrawerApp(appId, exoi18n).catch(error => {
       parent.remove();
       throw error;
     });
