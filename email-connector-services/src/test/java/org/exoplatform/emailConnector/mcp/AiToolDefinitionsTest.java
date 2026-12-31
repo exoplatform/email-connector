@@ -354,6 +354,23 @@ class AiToolDefinitionsTest {
   }
 
   /**
+   * The user may correct the subject and the message of a new e-mail on the
+   * approval card, never who receives it (EXO-98632).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void onlyTheSubjectAndTheMessageCanBeEditedOnTheCard() throws Exception {
+    Map<String, String> texts = new HashMap<>();
+    readDefinitions().forEach((name, tool) -> {
+      if (tool.has("text_arguments")) {
+        texts.put(name, tool.get("text_arguments").toString());
+      }
+    });
+    assertEquals(Map.of("send_email", "{\"subject\":\"line\",\"body_html\":\"html\"}"), texts);
+  }
+
+  /**
    * Reads the shipped tool definitions off the classpath, keyed by tool name.
    *
    * @return the name → definition map
