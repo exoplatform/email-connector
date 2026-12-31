@@ -59,6 +59,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <span class="text-truncate ms-2 caption" style="max-width: 160px;">{{ item.name }}</span>
         <span class="text-light-color caption ms-2">{{ humanFileSize(item.size) }}</span>
         <v-btn
+          v-if="!beingCopied(item)"
           icon
           x-small
           class="ms-1"
@@ -70,6 +71,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     </div>
     <v-btn
       v-if="documentsDeployed && items.length"
+      :disabled="items.some(beingCopied)"
       text
       small
       color="primary"
@@ -446,6 +448,11 @@ export default {
     sync() {
       this.lastEmitted = this.items.slice();
       this.$emit('input', this.lastEmitted);
+    },
+    // A forward's file until its copy has ended: the copy takes every file of the
+    // message, so none can be removed before, here or from the shared list drawer.
+    beingCopied(item) {
+      return !!(item.uploading && item.forwarded);
     },
     getIconClass(mimeType) {
       return this.$emailConnectorMailBoxService.getAttachmentIcon(mimeType || '').class;

@@ -432,7 +432,9 @@ function newDraftSession() {
     // way into existence even though its id is not back yet.
     pending: 0,
     // Files and pictures of this session going up, and files being taken off the draft:
-    // Send waits for them, and a close saves for them.
+    // Send waits for them, and a close saves for them. A picture counts from the start of
+    // its upload, a picked file only once its upload has ended: its chip's "uploading"
+    // stands for it until then.
     storing: 0,
     // The saves of this session and the changes of its draft's files, run one after
     // another. Two saves of one draft must never be in flight together: the second
@@ -1196,7 +1198,8 @@ export default {
         uploadId: null,
         // Both true until the server answers: "uploading" is what disables Send, and
         // "forwarded" is how the rebuild below tells these placeholders apart from a
-        // file the user is really uploading at the same moment.
+        // file the user is really uploading at the same moment. Together they also mean
+        // the file cannot be removed yet.
         uploading: true,
         forwarded: true,
       }));
@@ -2067,7 +2070,8 @@ export default {
      *   reply.
      *
      * - A composer holding only what a reply prefilled has nothing to save, and must
-     *   not leave an empty draft behind.
+     *   not leave an empty draft behind. The exception is a file or a picture still going
+     *   up: it needs a draft to land on, so one is stored whatever the composer holds.
      *
      * The conversation is told in every case where a draft exists — including when the
      * save failed, because the row may well have been written before whatever failed
