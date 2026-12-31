@@ -1284,6 +1284,11 @@ public class EmailBoxService {
   @Autowired
   private EmailReadReceiptAnswerStorage readReceiptAnswerStorage;
 
+  // Tells the user's open pages that one of their drafts changed (EXO-98514). Optional,
+  // as the transport under it is: a composer that is not told finds out at its next save.
+  @Autowired(required = false)
+  private SenderLogoWebSocketService    senderLogoWebSocketService;
+
   /**
    * Stops the notification scheduler with the Spring context. The thread is a daemon, so a
    * JVM shutdown never needed this; a context reload (hot redeploy, a test suite building
@@ -12035,6 +12040,12 @@ public class EmailBoxService {
    * draft written in the owner's name at its first save gets its Message-ID from the
    * owner's domain, as a mail sent in her name does.
    *
+   * A save made from a text that is no longer the stored one is not written (EXO-98514):
+   * the revision it carries, the one it read plus one, has been reached by the write that
+   * came between, EVA's or another window's. The answer is then the draft as it stands,
+   * marked {@code changedElsewhere}, and nothing is uploaded: that text is its writer's
+   * to push.
+   *
    * @param draft the composed draft; a blank {@code draftLocalId} means a first save
    * @param username the mailbox owner
    * @param pushToServer whether to also upload the draft to the mail server
@@ -12090,6 +12101,10 @@ public class EmailBoxService {
         toStore = buildNextDraftRevision(draft, stored);
       }
       Email saved = emailBoxStorage.saveDraft(toStore);
+      if (Boolean.TRUE.equals(saved.getChangedElsewhere())) {
+        return saved;
+      }
+      tellDraftChanged(username, saved);
       if (!pushToServer || !isServerDraftsEnabled() || DraftState.SYNCED.equals(saved.getDraftState())) {
         return saved;
       }
@@ -12279,6 +12294,7 @@ public class EmailBoxService {
       // A scheduled draft is sent by its schedule ("send now"), never from a composer:
       // two senders of one draft is how a mail goes out twice.
       requireNotScheduled(username, draftLocalId);
+      requireReadAsItStands(draft, stored);
       share = stored.getSendDelegationId();
       if (delegationId != null && !delegationId.equals(share)) {
         throw new IllegalArgumentException(MAILBOX_MISMATCH_CODE);
@@ -12304,6 +12320,8 @@ public class EmailBoxService {
         // Nothing has been removed, here or on the server. Put the claim back down at
         // exactly the state the row was in and let the composer report the refusal.
         emailBoxStorage.updateDraftState(username, draftLocalId, stateBeforeSend);
+        // The text stays on the draft, whose revision moved: the user's other pages too.
+        tellDraftChanged(username, emailBoxStorage.getDraftByLocalId(username, draftLocalId));
         throw e;
       }
       sent = true;
@@ -12368,15 +12386,62 @@ public class EmailBoxService {
   }
 
   /**
+   * Refuses to send or schedule a text made from an older state of the draft
+   * (EXO-98514): its writer has not seen what EVA, or another window, wrote since, and
+   * the send would replace it for good. Asked before anything is saved, claimed or sent.
+   * <p>
+   * A composer says which state it read by sending that revision plus one, as its saves
+   * do. A request that carries no revision (a page opened before this was asked, or a
+   * send of the stored text itself) is taken as it is.
+   *
+   * @param draft the draft as its writer shows it
+   * @param stored the row as it stands
+   * @throws ScheduledSendConflictException {@value ScheduledSendConflictException#CHANGED_ELSEWHERE}
+   */
+  private void requireReadAsItStands(Email draft, Email stored) {
+    if (draft.getDraftRevision() != null && stored.getDraftRevision() != null
+        && draft.getDraftRevision() <= stored.getDraftRevision()) {
+      throw new ScheduledSendConflictException(ScheduledSendConflictException.CHANGED_ELSEWHERE);
+    }
+  }
+
+  /**
+   * A stored row handed to a send as the text to send: under the draft's lock it is the
+   * state that stands, so it names no revision to be checked against
+   * ({@link #requireReadAsItStands}).
+   *
+   * @param stored the row, read under the draft's lock
+   * @return the same row, without its revision
+   */
+  private Email withoutRevision(Email stored) {
+    stored.setDraftRevision(null);
+    return stored;
+  }
+
+  /**
+   * Tells the user's open pages that one of their drafts was written, so that a composer
+   * open on it elsewhere shows it, or warns, at once (EXO-98514).
+   *
+   * @param username the draft's owner
+   * @param draft the draft as it now stands, or null when nothing was written
+   */
+  private void tellDraftChanged(String username, Email draft) {
+    if (senderLogoWebSocketService != null && draft != null) {
+      senderLogoWebSocketService.draftChanged(username, draft.getDraftLocalId(), draft.getDraftRevision());
+    }
+  }
+
+  /**
    * Writes the text the composer is showing onto the draft's row, immediately before
    * the send.
    * <p>
    * The revision is forced past the stored one when the client did not send a newer
-   * one. Everywhere else a save carrying a revision the row has already reached is
-   * dropped, and rightly so — it is a late autosave carrying text the user has typed
-   * past. A send is not that: it is an explicit act, it carries the text on screen at
-   * the moment the user pressed the button, and there is nothing newer it could be
-   * losing. Letting the guard drop it would mean sending one thing and keeping
+   * one, which only a request naming no revision reaches
+   * ({@link #requireReadAsItStands}). Everywhere else a save carrying a revision the
+   * row has already reached is dropped, and rightly so — it is a late autosave carrying
+   * text the user has typed past. A send is not that: it is an explicit act, it carries
+   * the text on screen at the moment the user pressed the button, and there is nothing
+   * newer it could be losing. Letting the guard drop it would mean sending one thing and keeping
    * another, which is precisely what saving first exists to prevent.
    *
    * The row's identity — its id, its Message-ID, its IMAP UID, its threading — is
@@ -12679,7 +12744,7 @@ public class EmailBoxService {
         stored.setScheduled(emailScheduledSendStorage.isScheduled(username, draftLocalId));
         check.accept(stored);
       }
-      sendDraft(stored, username, stored.getSendDelegationId(), null);
+      sendDraft(withoutRevision(stored), username, stored.getSendDelegationId(), null);
       return stored;
     } finally {
       lock.unlock();
@@ -12704,6 +12769,26 @@ public class EmailBoxService {
    */
   public boolean deleteDraft(String draftLocalId, String username) throws IllegalAccessException {
     return deleteDraft(draftLocalId, username, null);
+  }
+
+  /**
+   * Discards a draft as {@link #deleteDraft(String, String)} does, unless it was written
+   * after the state its writer read (EXO-98514): the text EVA, or another window, wrote
+   * since is then kept, and nothing is removed.
+   *
+   * @param draftLocalId the composer's handle on the draft
+   * @param username the mailbox owner
+   * @param readRevision the revision of the text its writer had on screen
+   * @return true when a draft was found and removed
+   * @throws IllegalAccessException if the user may not use their mailbox
+   * @throws ScheduledSendConflictException {@value ScheduledSendConflictException#CHANGED_ELSEWHERE}
+   */
+  public boolean deleteDraftAsRead(String draftLocalId, String username, long readRevision) throws IllegalAccessException {
+    return deleteDraft(draftLocalId, username, stored -> {
+      if (stored.getDraftRevision() != null && readRevision < stored.getDraftRevision()) {
+        throw new ScheduledSendConflictException(ScheduledSendConflictException.CHANGED_ELSEWHERE);
+      }
+    });
   }
 
   /**
@@ -12856,6 +12941,7 @@ public class EmailBoxService {
         throw new ScheduledSendConflictException(ScheduledSendConflictException.SENDING);
       }
       requireNotScheduled(username, draftLocalId);
+      requireReadAsItStands(draft, stored);
       // A draft of a mailbox no longer shared with its writer would only fail at its date
       // (EXO-90595): refused now, while the writer is there to be told.
       draftShareSentKey(username, stored);
@@ -12938,7 +13024,7 @@ public class EmailBoxService {
         stored.setScheduled(emailScheduledSendStorage.isScheduled(username, draftLocalId));
         check.accept(stored);
       }
-      return scheduleDraft(stored, username, scheduler);
+      return scheduleDraft(withoutRevision(stored), username, scheduler);
     } finally {
       lock.unlock();
     }
@@ -13000,12 +13086,15 @@ public class EmailBoxService {
    * mail stays scheduled, so it is never sent half-edited, nor lost between a cancel and
    * a new schedule.
    * <p>
-   * {@code takeSchedule} runs first, inside the transaction: it takes the schedule row
-   * (a conditional write that holds the row's lock until the transaction ends, see
-   * {@code EmailScheduledSendStorage#takeForEdit}) or refuses -- the mail is being sent,
-   * was sent, or its sending could not be confirmed -- and then nothing is written. A
-   * dispatcher's claim of the row waits for the commit and reads the new content; a
-   * rollback leaves the draft as it was, files included.
+   * {@code takeSchedule} runs first, as the transaction's first statement: it takes the
+   * schedule row (a conditional write that holds the row's lock until the transaction
+   * ends, see {@code EmailScheduledSendStorage#takeForEdit}) or refuses -- the mail is
+   * being sent, was sent, or its sending could not be confirmed -- and then nothing is
+   * written. Another edit of the same mail, from any node, is waited for, and the draft
+   * read next is the one it committed: an edit made from the text before it is refused
+   * (EXO-98514). A dispatcher's claim of the row waits for the commit and reads the new
+   * content; a refusal or a rollback leaves the draft and its schedule as they were,
+   * files included.
    * <p>
    * The checks are the scheduling's: the files the draft keeps must be readable, the
    * total must fit the size a message may carry, an upload must still be there. New
@@ -13026,7 +13115,8 @@ public class EmailBoxService {
    *           {@code emailConnector.drafts.attach.uploadGone},
    *           {@code emailConnector.drafts.attach.unknown} or
    *           {@code emailConnector.drafts.send.attachmentGone}
-   * @throws ScheduledSendConflictException from {@code takeSchedule}
+   * @throws ScheduledSendConflictException from {@code takeSchedule}, or when the edit was
+   *           made from an older text than the stored one
    * @throws SendModeMissingException when the mail is to go out in the owner's name and
    *           her consent does not cover it (EXO-90584); {@link SendModeUnavailableException}
    *           when that name cannot be used now or is unknown -- nothing is changed then
@@ -13036,11 +13126,6 @@ public class EmailBoxService {
                                     List<Long> removedAttachmentIds,
                                     String username,
                                     ScheduleTaker takeSchedule) throws IllegalAccessException, ObjectNotFoundException {
-    UserEmailSetting userEmailSetting = userEmailSettingService.getUserEmailSetting(username);
-    if (userEmailSetting.getEmailConnectorId() == null
-        || !userEmailSettingService.canConnect(Long.parseLong(userEmailSetting.getEmailConnectorId()), username)) {
-      throw new IllegalAccessException(String.format(USER_NOT_ALLOWED_FOR_SAVE_DRAFT_MESSAGE, username));
-    }
     if (draft == null || StringUtils.isBlank(draft.getDraftLocalId())) {
       throw new IllegalArgumentException("emailConnector.drafts.send.localIdMandatory");
     }
@@ -13048,6 +13133,14 @@ public class EmailBoxService {
     ReentrantLock lock = draftLocks.computeIfAbsent(draftLockKey(username, draftLocalId), key -> new ReentrantLock());
     lock.lock();
     try {
+      // The schedule row first, before anything is read: an edit still open is waited for,
+      // so what is read next is what it committed.
+      takeSchedule.take();
+      UserEmailSetting userEmailSetting = userEmailSettingService.getUserEmailSetting(username);
+      if (userEmailSetting.getEmailConnectorId() == null
+          || !userEmailSettingService.canConnect(Long.parseLong(userEmailSetting.getEmailConnectorId()), username)) {
+        throw new IllegalAccessException(String.format(USER_NOT_ALLOWED_FOR_SAVE_DRAFT_MESSAGE, username));
+      }
       Email stored = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
       if (stored == null) {
         throw new ObjectNotFoundException("emailConnector.drafts.send.gone");
@@ -13056,9 +13149,7 @@ public class EmailBoxService {
       // owner's consent while the writer is here to be told; checked again when it goes.
       String sendMode = draftSendModeAfterSave(draft, stored);
       resolveSendIdentity(username, stored.getSendDelegationId(), sendMode);
-      // The schedule row first: past this line no dispatcher can claim the mail until
-      // the edit is committed, and a refusal here has written nothing.
-      takeSchedule.take();
+      requireReadAsItStands(draft, stored);
       List<EmailAttachment> kept = emailBoxStorage.getDraftAttachments(username, draftLocalId);
       Set<Long> removed = removedAttachmentIds == null ? Set.of() : new HashSet<>(removedAttachmentIds);
       Set<Long> onDraft = kept.stream().map(EmailAttachment::getId).collect(Collectors.toSet());
@@ -13624,7 +13715,9 @@ public class EmailBoxService {
       // further purpose. Released here rather than left to expire: the send path does
       // the same for the attachments it consumes.
       removeUploadResources(List.of(attachment.getUploadId()));
-      return emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      Email withFile = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      tellDraftChanged(username, withFile);
+      return withFile;
     } finally {
       lock.unlock();
     }
@@ -13761,7 +13854,9 @@ public class EmailBoxService {
                cachedFolder,
                draftLocalId,
                notAttached.size());
-      return new ForwardedAttachments(emailBoxStorage.getDraftByLocalId(username, draftLocalId), notAttached);
+      Email withFiles = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      tellDraftChanged(username, withFiles);
+      return new ForwardedAttachments(withFiles, notAttached);
     } finally {
       lock.unlock();
     }
@@ -13848,7 +13943,9 @@ public class EmailBoxService {
                ids.size(),
                draftLocalId,
                refused.size());
-      return new DocumentAttachments(emailBoxStorage.getDraftByLocalId(username, draftLocalId), refused);
+      Email withDocuments = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      tellDraftChanged(username, withDocuments);
+      return new DocumentAttachments(withDocuments, refused);
     } finally {
       lock.unlock();
     }
@@ -14113,7 +14210,9 @@ public class EmailBoxService {
       if (!emailBoxStorage.removeDraftAttachment(username, draftLocalId, attachmentId)) {
         return null;
       }
-      return emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      Email withoutFile = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      tellDraftChanged(username, withoutFile);
+      return withoutFile;
     } finally {
       lock.unlock();
     }
@@ -16188,7 +16287,9 @@ public class EmailBoxService {
                                                 // and names no identity to send it in (EXO-90584).
                                                 null, null, null,
                                                 // The message kind (EXO-91995), set by name just below.
-                                                null, null);
+                                                null, null,
+                                                // No draft save, so none that was dropped (EXO-98514).
+                                                null);
           captureMessageKind(message, cached);
           captureReadReceiptRequest(message, cached, folderKey);
           alignReadReceiptAnswer(cached, username);

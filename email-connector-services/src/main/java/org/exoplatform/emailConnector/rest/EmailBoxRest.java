@@ -2042,7 +2042,7 @@ public class EmailBoxRest {
   @PostMapping("/drafts")
   @Secured("users")
   @Operation(summary = "Saves a draft", method = "POST",
-             description = "Saves the composed draft locally, and — when 'push' is set and the account has a Drafts folder — appends it to the mail server's Drafts folder as well. A blank draftLocalId starts a new draft; the id in the answer is the handle to keep saving, resuming and discarding it by. The answer also carries the draft's state, which tells the composer whether the words made it to the server or live only here. readReceiptRequested is saved with the draft, so a resumed or scheduled draft keeps asking for a read receipt. sendDelegationId, on a draft's FIRST save only, names the mailbox shared with the caller the draft is written in: it must be one of the caller's own shares (400 emailConnector.drafts.save.mailboxNotFound otherwise, nothing saved), and is then recorded on the draft for good -- later saves never move it, and the draft is sent through that share whatever mailbox the composer shows later; a share that has ended is recorded all the same, so the words are kept, and every send of the draft refuses it. Every answer carries the draft's sendDelegationId, null for the caller's own mailbox (-1 for a draft re-read from the server whose shared mailbox could not be confirmed: a mailbox no longer shared, never the caller's own). sendMode (NONE, ON_BEHALF or AS) is the name the draft is to go out in, saved with every revision; blank keeps the stored one; it is not checked against the owner's consent until the draft is sent or scheduled. On a draft of the caller's own mailbox only NONE is accepted (400 emailConnector.sendMode.noMailbox otherwise); an unknown value is 400 emailConnector.sendMode.invalid; nothing is saved then. Every answer carries the draft's sendMode, null when it never said.")
+             description = "Saves the composed draft locally, and — when 'push' is set and the account has a Drafts folder — appends it to the mail server's Drafts folder as well. A blank draftLocalId starts a new draft; the id in the answer is the handle to keep saving, resuming and discarding it by. The answer also carries the draft's state, which tells the composer whether the words made it to the server or live only here. readReceiptRequested is saved with the draft, so a resumed or scheduled draft keeps asking for a read receipt. sendDelegationId, on a draft's FIRST save only, names the mailbox shared with the caller the draft is written in: it must be one of the caller's own shares (400 emailConnector.drafts.save.mailboxNotFound otherwise, nothing saved), and is then recorded on the draft for good -- later saves never move it, and the draft is sent through that share whatever mailbox the composer shows later; a share that has ended is recorded all the same, so the words are kept, and every send of the draft refuses it. Every answer carries the draft's sendDelegationId, null for the caller's own mailbox (-1 for a draft re-read from the server whose shared mailbox could not be confirmed: a mailbox no longer shared, never the caller's own). sendMode (NONE, ON_BEHALF or AS) is the name the draft is to go out in, saved with every revision; blank keeps the stored one; it is not checked against the owner's consent until the draft is sent or scheduled. On a draft of the caller's own mailbox only NONE is accepted (400 emailConnector.sendMode.noMailbox otherwise); an unknown value is 400 emailConnector.sendMode.invalid; nothing is saved then. Every answer carries the draft's sendMode, null when it never said. draftRevision is the revision the text was made from, plus one: when the draft was written since (by EVA, or in another window), nothing is saved and the answer is the draft as it stands, with changedElsewhere true (absent otherwise).")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Bad Request, a first save naming a share that is not the caller's (emailConnector.drafts.save.mailboxNotFound), or a sendMode that cannot be saved (emailConnector.sendMode.invalid, .noMailbox)"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
@@ -2098,7 +2098,7 @@ public class EmailBoxRest {
       @ApiResponse(responseCode = "400", description = "No local id, a send of this draft is already in flight, delegationId is not the draft's mailbox (emailConnector.drafts.send.mailboxMismatch), or sendMode cannot be used (emailConnector.sendMode.invalid, .noMailbox, .disabled, .unsupported, .refusedByServer) or is not the draft's (emailConnector.sendMode.mismatch)"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation; emailConnector.sendMode.missing.ON_BEHALF|AS when the owner's consent does not cover the shape"),
       @ApiResponse(responseCode = "404", description = "No draft under that local id"),
-      @ApiResponse(responseCode = "409", description = "The draft is scheduled; it is sent through its schedule (emailConnector.scheduled.locked)"),
+      @ApiResponse(responseCode = "409", description = "The draft is scheduled; it is sent through its schedule (emailConnector.scheduled.locked). Or the body's draftRevision, the revision its text was made from plus one, has been reached: the draft was written since (emailConnector.drafts.changedElsewhere); nothing was saved nor sent"),
       @ApiResponse(responseCode = "410", description = "The named mailbox is no longer shared with the caller; nothing was sent"),
       @ApiResponse(responseCode = "500", description = "The mail server refused the message"), })
   public Map<String, String> sendDraft(HttpServletRequest request,
@@ -2179,23 +2179,32 @@ public class EmailBoxRest {
    *
    * @param request the caller's request, for the acting user
    * @param draftLocalId the draft's local id
+   * @param readRevision the revision of the text the user had on screen, or null to
+   *          discard the draft whatever it says
    * @return the answer, as ResponseEntity&lt;String&gt;
    */
   @DeleteMapping("/drafts/{draftLocalId}")
   @Secured("users")
   @Operation(summary = "Discards a draft", method = "DELETE",
-             description = "Removes the draft: the copy on the mail server first, then the local row. Answers 404 for an id the caller has no draft under, so a draft id never reveals whether it exists, and 500 when the server copy could not be removed — in which case the local row is deliberately kept, so the two never disagree about whether the draft still exists.")
+             description = "Removes the draft: the copy on the mail server first, then the local row. Answers 404 for an id the caller has no draft under, so a draft id never reveals whether it exists, and 500 when the server copy could not be removed — in which case the local row is deliberately kept, so the two never disagree about whether the draft still exists. With readRevision, a draft written since that revision is kept, and answered 409 emailConnector.drafts.changedElsewhere.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
-      @ApiResponse(responseCode = "409", description = "The draft is scheduled and being sent (emailConnector.scheduled.sending)"),
+      @ApiResponse(responseCode = "409", description = "The draft is scheduled and being sent (emailConnector.scheduled.sending), or changed since readRevision (emailConnector.drafts.changedElsewhere)"),
       @ApiResponse(responseCode = "500", description = "The copy on the mail server could not be removed"), })
   public ResponseEntity<String> deleteDraft(HttpServletRequest request,
                                             @Parameter(description = "The draft's local id", required = true)
                                             @PathVariable("draftLocalId")
-                                            String draftLocalId) {
+                                            String draftLocalId,
+                                            @Parameter(description = "The revision of the text the user had on screen")
+                                            @RequestParam(value = "readRevision", required = false)
+                                            Long readRevision) {
     try {
-      if (!emailBoxService.deleteDraft(draftLocalId, request.getRemoteUser())) {
+      boolean deleted = readRevision == null ? emailBoxService.deleteDraft(draftLocalId, request.getRemoteUser())
+                                             : emailBoxService.deleteDraftAsRead(draftLocalId,
+                                                                                 request.getRemoteUser(),
+                                                                                 readRevision);
+      if (!deleted) {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND);
       }
       return ResponseEntity.ok().build();
@@ -2224,7 +2233,7 @@ public class EmailBoxRest {
       @ApiResponse(responseCode = "400", description = "Bad Request"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation; emailConnector.sendMode.missing.ON_BEHALF|AS when the owner's consent does not cover the draft's name"),
       @ApiResponse(responseCode = "404", description = "Not found"),
-      @ApiResponse(responseCode = "409", description = "Already scheduled, or being sent"),
+      @ApiResponse(responseCode = "409", description = "Already scheduled, or being sent, or changed since its text was read (emailConnector.drafts.changedElsewhere)"),
       @ApiResponse(responseCode = "410", description = "The draft's mailbox is no longer shared with the caller"),
       @ApiResponse(responseCode = "500", description = "The draft's copy on the mail server could not be removed"), })
   public ScheduledEmail scheduleDraft(HttpServletRequest request,
@@ -2280,7 +2289,7 @@ public class EmailBoxRest {
       @ApiResponse(responseCode = "400", description = "Bad Request, or the Undo is off (emailConnector.undoSend.off)"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
-      @ApiResponse(responseCode = "409", description = "Already scheduled, or being sent"),
+      @ApiResponse(responseCode = "409", description = "Already scheduled, or being sent, or changed since its text was read (emailConnector.drafts.changedElsewhere)"),
       @ApiResponse(responseCode = "410", description = "The draft's mailbox is no longer shared with the caller"),
       @ApiResponse(responseCode = "500", description = "The draft's copy on the mail server could not be removed"), })
   public UndoableSend sendDraftUndoable(HttpServletRequest request,
@@ -2445,7 +2454,7 @@ public class EmailBoxRest {
   @PutMapping("/scheduled/{draftLocalId}/content")
   @Secured("users")
   @Operation(summary = "Updates a scheduled mail's content in place", method = "PUT",
-             description = "Replaces the subject, body, recipients and files of a scheduled (or failed) mail, and its date when scheduledDate is given, in one transaction: the mail stays scheduled, is never sent half-edited, and a dispatcher about to send it waits for the update and sends the new content. New files come as uploads in draft.attachments; removedAttachmentIds are stored files to take off it. Answers 400 with a message code (emailConnector.scheduled.recipientsMandatory, .date.tooSoon, .date.tooFar, .timeZone.invalid, emailConnector.mailBox.newEmail.attach.maxSize.error, emailConnector.drafts.attach.uploadGone, emailConnector.drafts.attach.unknown, emailConnector.drafts.send.attachmentGone), 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending) or its sending could not be confirmed (emailConnector.scheduled.uncertain); nothing is changed then. draft.sendMode, when given, changes the name the mail goes out in (NONE, ON_BEHALF or AS), and the name it is left in is checked against the shared mailbox owner's consent: 403 emailConnector.sendMode.missing.ON_BEHALF|AS, 400 emailConnector.sendMode.invalid, .noMailbox, .disabled, .unsupported or .refusedByServer, 410 when the mailbox is no longer shared; nothing is changed then.")
+             description = "Replaces the subject, body, recipients and files of a scheduled (or failed) mail, and its date when scheduledDate is given, in one transaction: the mail stays scheduled, is never sent half-edited, and a dispatcher about to send it waits for the update and sends the new content. New files come as uploads in draft.attachments; removedAttachmentIds are stored files to take off it. Answers 400 with a message code (emailConnector.scheduled.recipientsMandatory, .date.tooSoon, .date.tooFar, .timeZone.invalid, emailConnector.mailBox.newEmail.attach.maxSize.error, emailConnector.drafts.attach.uploadGone, emailConnector.drafts.attach.unknown, emailConnector.drafts.send.attachmentGone), 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending) or its sending could not be confirmed (emailConnector.scheduled.uncertain), or when draft.draftRevision, the revision read plus one, is not newer than the stored one (emailConnector.drafts.changedElsewhere); nothing is changed then. draft.sendMode, when given, changes the name the mail goes out in (NONE, ON_BEHALF or AS), and the name it is left in is checked against the shared mailbox owner's consent: 403 emailConnector.sendMode.missing.ON_BEHALF|AS, 400 emailConnector.sendMode.invalid, .noMailbox, .disabled, .unsupported or .refusedByServer, 410 when the mailbox is no longer shared; nothing is changed then.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Bad Request"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
@@ -2520,22 +2529,26 @@ public class EmailBoxRest {
    *
    * @param request the caller
    * @param draftLocalId the draft's local id
+   * @param readRevision the revision of the text the caller was shown, may be null
    * @return the mail as it now stands: SENT when it went out
    */
   @PostMapping("/scheduled/{draftLocalId}/send")
   @Secured("users")
   @Operation(summary = "Sends a scheduled mail now", method = "POST",
-             description = "Sends a scheduled mail at once, or retries one that failed or whose sending could not be confirmed (the caller decides: a retry of an uncertain mail may deliver it twice). It takes the same claim as the dispatcher, so of the two racing only one sends. Answers the mail as it now stands -- status SENT when it went out, else its status and reason code -- 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending).")
+             description = "Sends a scheduled mail at once, or retries one that failed or whose sending could not be confirmed (the caller decides: a retry of an uncertain mail may deliver it twice). It takes the same claim as the dispatcher, so of the two racing only one sends. Answers the mail as it now stands -- status SENT when it went out, else its status and reason code -- 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending), or when readRevision is given and the text was changed since (emailConnector.drafts.changedElsewhere): nothing is sent then.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
-      @ApiResponse(responseCode = "409", description = "Being sent, or sent"), })
+      @ApiResponse(responseCode = "409", description = "Being sent, or sent, or changed since it was read"), })
   public ScheduledEmail sendScheduledEmailNow(HttpServletRequest request,
                                               @Parameter(description = "The draft's local id", required = true)
                                               @PathVariable("draftLocalId")
-                                              String draftLocalId) {
+                                              String draftLocalId,
+                                              @Parameter(description = "The revision of the text the caller was shown; without it the mail is sent as it is stored")
+                                              @RequestParam(name = "readRevision", required = false)
+                                              Long readRevision) {
     try {
-      return emailScheduledSendService.sendNow(draftLocalId, request.getRemoteUser());
+      return emailScheduledSendService.sendNow(draftLocalId, readRevision, request.getRemoteUser());
     } catch (IllegalAccessException e) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     } catch (ObjectNotFoundException e) {

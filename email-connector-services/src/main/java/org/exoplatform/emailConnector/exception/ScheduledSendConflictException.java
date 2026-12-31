@@ -20,8 +20,9 @@ package org.exoplatform.emailConnector.exception;
  * A request on a scheduled mail, or on the draft behind it, that its current state
  * forbids: the draft is locked because it is scheduled
  * ({@code emailConnector.scheduled.locked}), or the mail is being sent or already sent
- * ({@code emailConnector.scheduled.sending}). Not an error of the caller's input, and
- * not a failure of the server: the REST layer answers 409 with the code as message.
+ * ({@code emailConnector.scheduled.sending}), or the draft changed since the text to send
+ * or to discard was read ({@code emailConnector.drafts.changedElsewhere}). Not an error
+ * of the caller's input, and not a failure of the server: the REST layer answers 409 with the code as message.
  */
 public class ScheduledSendConflictException extends RuntimeException {
 
@@ -32,6 +33,12 @@ public class ScheduledSendConflictException extends RuntimeException {
 
   /** The mail is being sent, or has been. */
   public static final String SENDING          = "emailConnector.scheduled.sending";
+
+  /**
+   * The draft was written by EVA, or in another window, since the text asked to be sent,
+   * scheduled or discarded was read (EXO-98514): nothing was saved, sent nor removed.
+   */
+  public static final String CHANGED_ELSEWHERE = "emailConnector.drafts.changedElsewhere";
 
   /**
    * @param code the message code the interface translates

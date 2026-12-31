@@ -303,7 +303,9 @@ public class EmailBoxStorage {
    * property of the row, not of the caller: an autosave that arrives carrying a
    * revision the row has already reached is a request from a moment the user has
    * typed past, and applying it would revert their newest sentence. It is dropped,
-   * and the row as it stands is returned so the caller can see what won.
+   * and the row as it stands is returned, marked {@code changedElsewhere}, so the
+   * caller can see what won (EXO-98514). A caller that always sends the revision it read
+   * plus one is therefore dropped whenever somebody else wrote the draft since.
    * <p>
    * This method is the EDIT path only. Recording where an uploaded copy landed is
    * {@link #markDraftUploaded}, and it is deliberately not the same call: that write
@@ -325,7 +327,9 @@ public class EmailBoxStorage {
     Long storedRevision = entity.getDraftRevision();
     Long incomingRevision = draft.getDraftRevision();
     if (storedRevision != null && incomingRevision != null && incomingRevision <= storedRevision) {
-      return fromEntity(entity, true, false, draft.getUserId(), null, true, false);
+      Email asItStands = fromEntity(entity, true, false, draft.getUserId(), null, true, false);
+      asItStands.setChangedElsewhere(true);
+      return asItStands;
     }
     entity.setSubject(draft.getSubject());
     entity.setBody(draft.getContent() != null ? draft.getContent().getBody() : null);
@@ -2875,7 +2879,9 @@ public class EmailBoxStorage {
                               // The draft's mailbox (EXO-90595) and name (EXO-90584), set by name below.
                               null, null, null,
                               // The message kind (EXO-91995), set by name below.
-                              null, null);
+                              null, null,
+                              // Said by a dropped draft save only (EXO-98514).
+                              null);
       email.setMessageKind(emailBoxEntity.getMessageKind());
       email.setBouncedRecipients(EmailMessageKindUtils.splitRecipients(emailBoxEntity.getBouncedRecipients()));
       if (email.getSender() != null) {

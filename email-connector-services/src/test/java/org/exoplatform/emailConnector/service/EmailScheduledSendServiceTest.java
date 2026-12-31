@@ -297,6 +297,8 @@ public class EmailScheduledSendServiceTest {
    * An edit of a scheduled mail's content runs in the mailbox service's transaction and
    * takes the schedule row there, first: kept date, the row taken for the edit; a new
    * date, the row rescheduled in the same step; the new files' uploads released after.
+   * The answer names the revision written (EXO-98514), also when another window cancels
+   * the mail right after.
    *
    * @throws Exception never
    */
@@ -306,14 +308,16 @@ public class EmailScheduledSendServiceTest {
     row.setStatus(ScheduledSendStatus.SCHEDULED);
     when(storage.get(USER, LOCAL_ID)).thenReturn(row);
     when(storage.takeForEdit(eq(USER), eq(LOCAL_ID), any(Date.class))).thenReturn(true);
+    Email written = draft();
+    written.setDraftRevision(5L);
     doAnswer(invocation -> {
       ((EmailBoxService.ScheduleTaker) invocation.getArgument(3)).take();
-      return null;
+      return written;
     }).when(emailBoxService).updateScheduledDraft(any(Email.class), any(), eq(USER), any(EmailBoxService.ScheduleTaker.class));
     Email edited = draft();
     edited.setAttachments(List.of(new EmailOutgoingAttachment("upload-1", "slides.pdf", "application/pdf", 10L)));
 
-    service.updateContent(LOCAL_ID, edited, List.of(7L), null, null, USER);
+    assertEquals(5L, service.updateContent(LOCAL_ID, edited, List.of(7L), null, null, USER).getDraftRevision());
 
     verify(emailBoxService).updateScheduledDraft(eq(edited), eq(List.of(7L)), eq(USER), any(EmailBoxService.ScheduleTaker.class));
     verify(storage).takeForEdit(eq(USER), eq(LOCAL_ID), any(Date.class));
@@ -324,6 +328,12 @@ public class EmailScheduledSendServiceTest {
     when(storage.reschedule(eq(USER), eq(LOCAL_ID), any(Date.class), eq("UTC"), any(Date.class))).thenReturn(true);
     service.updateContent(LOCAL_ID, draft(), null, later, "UTC", USER);
     verify(storage).reschedule(eq(USER), eq(LOCAL_ID), eq(new Date(later)), eq("UTC"), any(Date.class));
+
+    when(storage.get(USER, LOCAL_ID)).thenReturn(null);
+    ScheduledEmail cancelledSince = service.updateContent(LOCAL_ID, draft(), null, null, null, USER);
+    assertEquals(LOCAL_ID, cancelledSince.getDraftLocalId());
+    assertEquals(5L, cancelledSince.getDraftRevision());
+    assertNull(cancelledSince.getStatus());
   }
 
   /**
@@ -389,7 +399,7 @@ public class EmailScheduledSendServiceTest {
       assertTrue(((java.util.Set<?>) ReflectionTestUtils.getField(service, "inFlight")).contains(31L));
       return true;
     });
-    service.sendNow(LOCAL_ID, USER);
+    service.sendNow(LOCAL_ID, null, USER);
     assertTrue(((java.util.Set<?>) ReflectionTestUtils.getField(service, "inFlight")).isEmpty());
   }
 
@@ -589,13 +599,13 @@ public class EmailScheduledSendServiceTest {
   void sendNowAndTheOtherActionsAnswerWhyTheyDidNotLand() throws Exception {
     when(storage.claimNow(eq(USER), eq(LOCAL_ID), eq("node-a"), any(Date.class))).thenReturn(false);
     when(storage.get(USER, LOCAL_ID)).thenReturn(null);
-    assertThrows(ObjectNotFoundException.class, () -> service.sendNow(LOCAL_ID, USER));
+    assertThrows(ObjectNotFoundException.class, () -> service.sendNow(LOCAL_ID, null, USER));
     assertThrows(ObjectNotFoundException.class, () -> service.cancel(LOCAL_ID, USER));
 
     EmailScheduledSend sending = claimedRow(1);
     when(storage.get(USER, LOCAL_ID)).thenReturn(sending);
     assertEquals(ScheduledSendConflictException.SENDING,
-                 assertThrows(ScheduledSendConflictException.class, () -> service.sendNow(LOCAL_ID, USER)).getMessage());
+                 assertThrows(ScheduledSendConflictException.class, () -> service.sendNow(LOCAL_ID, null, USER)).getMessage());
     assertEquals(ScheduledSendConflictException.SENDING,
                  assertThrows(ScheduledSendConflictException.class, () -> service.cancel(LOCAL_ID, USER)).getMessage());
     long at = service.now().getTime() + 3_600_000L;
@@ -604,7 +614,7 @@ public class EmailScheduledSendServiceTest {
                  assertThrows(ScheduledSendConflictException.class, () -> service.reschedule(LOCAL_ID, at, "UTC", USER))
                                                                                                                   .getMessage());
     when(userEmailSettingService.canConnect(anyLong(), anyString())).thenReturn(false);
-    assertThrows(IllegalAccessException.class, () -> service.sendNow(LOCAL_ID, USER));
+    assertThrows(IllegalAccessException.class, () -> service.sendNow(LOCAL_ID, null, USER));
   }
 
   /**
@@ -618,9 +628,43 @@ public class EmailScheduledSendServiceTest {
     EmailScheduledSend claimed = claimedRow(1);
     when(storage.claimNow(eq(USER), eq(LOCAL_ID), eq("node-a"), any(Date.class))).thenReturn(true);
     when(storage.get(USER, LOCAL_ID)).thenReturn(claimed, claimed, (EmailScheduledSend) null);
-    ScheduledEmail result = service.sendNow(LOCAL_ID, USER);
+    ScheduledEmail result = service.sendNow(LOCAL_ID, null, USER);
     verify(emailBoxService, times(1)).sendStoredDraft(eq(USER), eq(LOCAL_ID), any(Runnable.class));
     assertEquals(ScheduledSendStatus.SENT, result.getStatus());
+  }
+
+  /**
+   * EXO-98514 -- a "Send now" that names the text it was shown claims the mail and compares
+   * that text in one transaction, whose refusal gives the claim back: a newer text is not
+   * sent, the text read is.
+   *
+   * @throws Exception never
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aSendNowOfATextChangedSinceItWasReadSendsNothing() throws Exception {
+    EmailScheduledSend claimed = claimedRow(1);
+    Email stored = draft();
+    stored.setDraftRevision(4L);
+    when(storage.get(USER, LOCAL_ID)).thenReturn(claimed);
+    when(storage.claimNow(eq(USER), eq(LOCAL_ID), eq("node-a"), any(Date.class))).thenReturn(true);
+    when(emailBoxService.changeScheduleIfDraftSays(eq(LOCAL_ID),
+                                                   eq(USER),
+                                                   any(EmailBoxService.ScheduleTaker.class),
+                                                   any(java.util.function.Consumer.class))).thenAnswer(invocation -> {
+                                                     invocation.getArgument(2, EmailBoxService.ScheduleTaker.class).take();
+                                                     invocation.getArgument(3, java.util.function.Consumer.class).accept(stored);
+                                                     return stored;
+                                                   });
+
+    assertEquals(ScheduledSendConflictException.CHANGED_ELSEWHERE,
+                 assertThrows(ScheduledSendConflictException.class, () -> service.sendNow(LOCAL_ID, 3L, USER)).getMessage());
+    verify(emailBoxService, never()).sendStoredDraft(any(), any(), any());
+    assertTrue(((java.util.Set<?>) ReflectionTestUtils.getField(service, "inFlight")).isEmpty());
+
+    service.sendNow(LOCAL_ID, 4L, USER);
+    verify(storage, times(2)).claimNow(eq(USER), eq(LOCAL_ID), eq("node-a"), any(Date.class));
+    verify(emailBoxService, times(1)).sendStoredDraft(eq(USER), eq(LOCAL_ID), any(Runnable.class));
   }
 
   /**

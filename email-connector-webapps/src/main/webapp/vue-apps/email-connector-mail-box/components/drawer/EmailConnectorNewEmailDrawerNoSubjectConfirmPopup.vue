@@ -17,7 +17,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <template>
   <exo-confirm-dialog
     ref="noSubjectEmailConfirmDialog"
-    :title="$t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.title')"
+    :title="title || $t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.title')"
     :message="message || $t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.message')"
     :ok-label="okLabel || $t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.button.send')"
     :cancel-label="$t('emailConnector.mailBox.newEmail.drawer.confirmNoSubject.button.cancel')"
@@ -31,7 +31,9 @@ export default {
     return {
       email: null,
       // What the question says and does when it is asked for something else than a
-      // send -- a schedule (EXO-90434): its wording, and what going on runs.
+      // send -- a schedule (EXO-90434), a draft that may have been sent (EXO-98514): its
+      // wording, and what going on runs.
+      title: null,
       message: null,
       okLabel: null,
       onConfirm: null,
@@ -44,22 +46,23 @@ export default {
   },
   methods: {
     /**
-     * Asks whether to go on without a subject.
+     * Asks whether to go on without a subject, or the question the options word.
      *
      * @param {Object} email the payload a send hands back on "go on"
-     * @param {Object} options {message, okLabel, onConfirm} for another action than a
-     *        send: its wording, and what to run instead of handing the payload back
+     * @param {Object} options {title, message, okLabel, onConfirm} for another action
+     *        than a send: its wording, and what to run instead of handing the payload back
      * @returns {void}
      */
     open(email, options) {
       this.email = email;
+      this.title = options?.title || null;
       this.message = options?.message || null;
       this.okLabel = options?.okLabel || null;
       this.onConfirm = options?.onConfirm || null;
       this.$refs.noSubjectEmailConfirmDialog.open();
     },
     /**
-     * Goes on without a subject: runs the action that asked, or hands the payload back
+     * Goes on: runs the action that asked, or hands the payload back
      * to the send.
      *
      * @returns {void}

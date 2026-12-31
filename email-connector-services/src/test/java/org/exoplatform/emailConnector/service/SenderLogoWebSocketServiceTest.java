@@ -95,6 +95,23 @@ class SenderLogoWebSocketServiceTest {
   }
 
   /**
+   * EXO-98514 -- a draft that was written is told to its owner alone, by its local id and
+   * its revision: never its text.
+   */
+  @Test
+  void aChangedDraftIsToldToItsOwner() {
+    when(continuationService.isPresent("rita")).thenReturn(true);
+
+    service.draftChanged("rita", "draft-1", 7L);
+
+    ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
+    verify(continuationService).sendMessage(eq("rita"), eq(SenderLogoWebSocketService.COMETD_CHANNEL), frame.capture());
+    Map<?, ?> sent = JsonUtils.fromJsonString(frame.getValue(), Map.class);
+    assertEquals(SenderLogoWebSocketService.DRAFT_CHANGED_EVENT, sent.get("wsEventName"));
+    assertEquals(Map.of("draftLocalId", "draft-1", "draftRevision", 7), sent.get("message"));
+  }
+
+  /**
    * Nothing is sent for nothing to tell, and a transport failure is swallowed: the
    * page shows the logo at its next load.
    */
@@ -103,6 +120,8 @@ class SenderLogoWebSocketServiceTest {
     service.logoFound("brand.example", Set.of());
     service.logoFound(" ", Set.of("rita"));
     service.rowsVerified("rita", List.of(), List.of());
+    service.draftChanged("rita", null, 1L);
+    service.draftChanged("rita", "draft-1", null);
     verifyNoInteractions(continuationService);
 
     when(continuationService.isPresent("rita")).thenReturn(true);

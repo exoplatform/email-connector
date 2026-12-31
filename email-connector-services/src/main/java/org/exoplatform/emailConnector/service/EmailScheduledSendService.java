@@ -430,7 +430,8 @@ public class EmailScheduledSendService {
    * @param scheduledDate the new instant, epoch milliseconds, or null to keep the date
    * @param timeZone the zone it was chosen in, with a new date
    * @param username the owner
-   * @return the scheduled mail
+   * @return the scheduled mail, with the revision of the text this update wrote; without
+   *         a status when it was cancelled or sent right after
    * @throws IllegalAccessException if the owner may not use their mailbox
    * @throws ObjectNotFoundException if the owner has no such scheduled mail
    * @throws IllegalArgumentException a message code: no recipient, invalid zone, date
@@ -457,7 +458,7 @@ public class EmailScheduledSendService {
     }
     Date newDate = date;
     draft.setDraftLocalId(draftLocalId);
-    emailBoxService.updateScheduledDraft(draft, removedAttachmentIds, username, () -> {
+    Email updated = emailBoxService.updateScheduledDraft(draft, removedAttachmentIds, username, () -> {
       boolean taken = newDate == null ? emailScheduledSendStorage.takeForEdit(username, draftLocalId, now)
                                       : emailScheduledSendStorage.reschedule(username, draftLocalId, newDate, timeZone, now);
       if (!taken) {
@@ -472,7 +473,16 @@ public class EmailScheduledSendService {
                                           .toList());
     }
     LOG.info("The content of a scheduled mail of user {} was updated", username);
-    return toScheduledEmail(emailScheduledSendStorage.get(username, draftLocalId));
+    EmailScheduledSend row = emailScheduledSendStorage.get(username, draftLocalId);
+    if (row == null) {
+      // Cancelled or sent since the update was committed: the update is still answered.
+      row = new EmailScheduledSend();
+      row.setUserId(username);
+      row.setDraftLocalId(draftLocalId);
+    }
+    ScheduledEmail scheduled = toScheduledEmail(row, updated);
+    scheduled.setDraftRevision(updated.getDraftRevision());
+    return scheduled;
   }
 
   /**
@@ -711,15 +721,23 @@ public class EmailScheduledSendService {
    * went out. The call to {@link #runClaimed} keeps its aspect although it does not go
    * through the Spring proxy: {@link ContainerTransactional} is woven by ajc into the
    * method body (an {@code execution} join point), not applied by a proxy.
+   * <p>
+   * A caller that shows the mail's text names the revision it read (EXO-98514): the claim
+   * is then taken and the draft checked in one short transaction, committed before the
+   * send, so a text changed since is refused and the schedule left as it was.
    *
    * @param draftLocalId the draft's handle
+   * @param readRevision the revision of the text the owner was shown, or null when none was
    * @param username the owner
    * @return the mail as it now stands: status SENT when it went out
    * @throws IllegalAccessException if the owner may not use their mailbox
    * @throws ObjectNotFoundException if the owner has no such scheduled mail
-   * @throws ScheduledSendConflictException when the mail is being sent or sent
+   * @throws ScheduledSendConflictException when the mail is being sent or sent, or its
+   *           text is newer than the one read
    */
-  public ScheduledEmail sendNow(String draftLocalId, String username) throws IllegalAccessException, ObjectNotFoundException {
+  public ScheduledEmail sendNow(String draftLocalId,
+                                Long readRevision,
+                                String username) throws IllegalAccessException, ObjectNotFoundException {
     requireMailbox(username);
     EmailScheduledSend before = emailScheduledSendStorage.get(username, draftLocalId);
     if (before == null) {
@@ -732,8 +750,19 @@ public class EmailScheduledSendService {
     try {
       Date now = now();
       String node = EmailConnectorUtils.getSyncNodeName();
-      if (!emailScheduledSendStorage.claimNow(username, draftLocalId, node, now)) {
-        rejectAsConflictOrNotFound(username, draftLocalId);
+      EmailBoxService.ScheduleTaker claim = () -> {
+        if (!emailScheduledSendStorage.claimNow(username, draftLocalId, node, now)) {
+          rejectAsConflictOrNotFound(username, draftLocalId);
+        }
+      };
+      if (readRevision == null) {
+        claim.take();
+      } else {
+        emailBoxService.changeScheduleIfDraftSays(draftLocalId, username, claim, stored -> {
+          if (stored.getDraftRevision() != null && stored.getDraftRevision() > readRevision) {
+            throw new ScheduledSendConflictException(ScheduledSendConflictException.CHANGED_ELSEWHERE);
+          }
+        });
       }
       EmailScheduledSend claimed = emailScheduledSendStorage.get(username, draftLocalId);
       if (claimed == null) {

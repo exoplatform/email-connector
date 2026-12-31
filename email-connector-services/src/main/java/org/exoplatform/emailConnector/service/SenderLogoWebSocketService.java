@@ -49,6 +49,10 @@ import io.meeds.social.util.JsonUtils;
  * users named only, each on their own connection ({@link ContinuationService#sendMessage}),
  * and only while they are connected.
  * <p>
+ * It also tells a user that one of their own drafts was written (EXO-98514), on the same
+ * channel and the same terms: the frame names the draft and its revision, never its text,
+ * which the page reads for itself.
+ * <p>
  * Best effort: the transport not being up, or a user having left, is no incident, and
  * the page shows the logo at its next load anyway.
  */
@@ -73,6 +77,18 @@ public class SenderLogoWebSocketService {
    * and passed: the webapp's {@code SENDER_ROWS_VERIFIED_EVENT}.
    */
   public static final String  ROWS_VERIFIED_EVENT  = "emailConnector.senderLogo.rowsVerified";
+
+  /**
+   * The event a page receives when one of its user's drafts was written: the webapp's
+   * {@code DRAFT_CHANGED_EVENT}.
+   */
+  public static final String  DRAFT_CHANGED_EVENT  = "emailConnector.draft.changed";
+
+  /** The key of the draft's local id in a {@link #DRAFT_CHANGED_EVENT} frame. */
+  public static final String  DRAFT_LOCAL_ID_KEY   = "draftLocalId";
+
+  /** The key of the draft's revision in a {@link #DRAFT_CHANGED_EVENT} frame. */
+  public static final String  DRAFT_REVISION_KEY   = "draftRevision";
 
   /** The key of the domain in a {@link #LOGO_FOUND_EVENT} frame. */
   public static final String  DOMAIN_KEY           = "domain";
@@ -124,6 +140,26 @@ public class SenderLogoWebSocketService {
   }
 
   /**
+   * Tells a user's pages that one of their drafts was written, by any of them or by EVA
+   * (EXO-98514): a composer open on an older revision of it reads the draft again.
+   *
+   * @param username the draft's owner, the only one told
+   * @param draftLocalId the draft's local id
+   * @param draftRevision the revision it now stands at
+   */
+  public void draftChanged(String username, String draftLocalId, Long draftRevision) {
+    if (StringUtils.isBlank(draftLocalId) || draftRevision == null) {
+      return;
+    }
+    String frame = JsonUtils.toJsonString(new SenderLogoWebSocketMessage(DRAFT_CHANGED_EVENT,
+                                                                        Map.of(DRAFT_LOCAL_ID_KEY,
+                                                                               draftLocalId,
+                                                                               DRAFT_REVISION_KEY,
+                                                                               draftRevision)));
+    send(username, frame);
+  }
+
+  /**
    * Sends a frame to one user's connected pages, if any.
    *
    * @param username the user
@@ -138,8 +174,8 @@ public class SenderLogoWebSocketService {
         continuationService.sendMessage(username, COMETD_CHANNEL, frame);
       }
     } catch (Exception e) {
-      // The transport may not be up, or the user just left: the next load shows the logo.
-      LOG.debug("Could not tell user {} about a sender logo", username, e);
+      // The transport may not be up, or the user just left: the next load reads it.
+      LOG.debug("Could not send a frame to the pages of user {}", username, e);
     }
   }
 }

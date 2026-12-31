@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -116,6 +117,34 @@ public class EmailScheduledSendEditOrderingTest {
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void aCheckedCancelWaitsForAnOpenEditAndReadsWhatItCommitted() throws Exception {
+    assertWaitsForAnOpenEditAndReadsItsText(() -> dao.cancel(USER,
+                                                             LOCAL_ID,
+                                                             Set.of(ScheduledSendStatus.SENDING, ScheduledSendStatus.SENT)));
+  }
+
+  /**
+   * EXO-98514 -- a second edit of the mail, and a "Send now" that names the text it was
+   * shown, wait on the row the same way and read the first edit's text, which they are
+   * then compared with.
+   *
+   * @throws Exception if a transaction thread does
+   */
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void aSecondEditAndASendNowWaitForAnOpenEditAndReadWhatItCommitted() throws Exception {
+    Set<ScheduledSendStatus> from = Set.of(ScheduledSendStatus.SCHEDULED, ScheduledSendStatus.FAILED);
+    assertWaitsForAnOpenEditAndReadsItsText(() -> dao.takeForEdit(USER, LOCAL_ID, NOW, from));
+    assertWaitsForAnOpenEditAndReadsItsText(() -> dao.claimNow(USER, LOCAL_ID, "node-b", NOW, from, ScheduledSendStatus.SENDING));
+  }
+
+  /**
+   * Opens an edit of a scheduled mail, starts a transaction whose first statement is the
+   * given write on the schedule row, and checks that it waits, then reads the edit's text.
+   *
+   * @param write the conditional write, answering the rows it changed
+   * @throws Exception if a transaction thread does
+   */
+  private void assertWaitsForAnOpenEditAndReadsItsText(IntSupplier write) throws Exception {
     TransactionTemplate transaction = new TransactionTemplate(transactionManager);
     Long[] ids = transaction.execute(status -> {
       EmailBoxEntity draft = draft();
@@ -135,17 +164,17 @@ public class EmailScheduledSendEditOrderingTest {
         await(commitEdit);
       }));
       await(edited);
-      Future<String> checkedCancel = pool.submit(() -> transaction.execute(status -> {
-        assertEquals(1, dao.cancel(USER, LOCAL_ID, Set.of(ScheduledSendStatus.SENDING, ScheduledSendStatus.SENT)));
+      Future<String> second = pool.submit(() -> transaction.execute(status -> {
+        assertEquals(1, write.getAsInt());
         return emailBoxDAO.findById(ids[0]).orElseThrow().getSubject();
       }));
-      // The cancel is parked on the edit's row lock: it has not read anything yet.
+      // Parked on the edit's row lock: it has not read anything yet.
       Thread.sleep(500);
-      assertFalse(checkedCancel.isDone(), "the checked cancel waits for the open edit");
+      assertFalse(second.isDone(), "the second write waits for the open edit");
 
       commitEdit.countDown();
       edit.get(30, TimeUnit.SECONDS);
-      assertEquals("Edited in the Email app", checkedCancel.get(30, TimeUnit.SECONDS));
+      assertEquals("Edited in the Email app", second.get(30, TimeUnit.SECONDS));
     } finally {
       commitEdit.countDown();
       pool.shutdownNow();

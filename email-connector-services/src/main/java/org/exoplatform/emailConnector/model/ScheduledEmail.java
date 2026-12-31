@@ -64,4 +64,8 @@ public class ScheduledEmail {
   // the draft records it, null when it never said; checked against the owner's consent
   // again when it is sent.
   private String               sendMode;
+
+  // The revision of the text an update just wrote (EXO-98514), which its writer names to
+  // send or change that text next; null in a list.
+  private Long                 draftRevision;
 }
