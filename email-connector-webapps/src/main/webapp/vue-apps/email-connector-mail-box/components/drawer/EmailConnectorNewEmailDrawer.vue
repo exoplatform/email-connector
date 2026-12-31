@@ -182,7 +182,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         :active="newEmailDrawer"
         :persist="persistAttachment"
         :unpersist="unpersistAttachment"
-        :draft-local-id="draftSession.localId" />
+        :draft-local-id="draftSession.localId"
+        :draft-session="draftSession" />
       <!-- The read receipt this mail asks for (EXO-90435), said where the user sees it
            before sending, and removable right here as well as from More options. -->
       <!-- Never in the owner's name (EXO-90583): the receipt would come back to them. -->
@@ -430,10 +431,17 @@ function newDraftSession() {
     // for as long as any of them is, and so a close can tell that a draft is on its
     // way into existence even though its id is not back yet.
     pending: 0,
-    // The saves of this session, run one after another. Two saves of one draft must
-    // never be in flight together: the second would carry no local id while the first
-    // is still minting one, and the server would answer it with a SECOND draft of the
-    // same reply.
+    // Files and pictures of this session going up, and files being taken off the draft:
+    // Send waits for them, and a close saves for them. A picture counts from the start of
+    // its upload, a picked file only once its upload has ended: its chip's "uploading"
+    // stands for it until then.
+    storing: 0,
+    // The saves of this session and the changes of its draft's files, run one after
+    // another. Two saves of one draft must never be in flight together: the second
+    // would carry no local id while the first is still minting one, and the server would
+    // answer it with a SECOND draft of the same reply. Nor a save and a change of the
+    // files: each steps the draft's revision, and the server drops a save whose revision
+    // the draft has already reached.
     queue: Promise.resolve(),
     // Set once the drawer has closed on this session, so the closing save is fired
     // exactly once however many times the drawer reports itself closed.
@@ -742,7 +750,8 @@ export default {
      * @returns {boolean} true when sending must wait
      */
     disabled() {
-      return (!this.to.length && !this.pendingTo) || this.attachments.some(attachment => attachment.uploading);
+      return (!this.to.length && !this.pendingTo) || this.draftSession.storing > 0
+        || this.attachments.some(attachment => attachment.uploading);
     },
     /**
      * Whether the composer holds anything at all — which is also what makes a draft
@@ -875,8 +884,8 @@ export default {
       // open the drawer but not put the thing in the message, so the user was
       // left to paste it themselves. The fields are already here and already
       // bound; they were simply never filled from a prefill.
-      if (!email && prefill?.subject) {
-        this.email.subject = prefill.subject;
+      if (!email) {
+        this.email.subject = prefill?.subject || '';
       }
       if (email) {
         this.seedAnsweredBody(email, forward, signature);
@@ -1014,7 +1023,7 @@ export default {
       const opening = prefill?.body || '';
       if (signature) {
         this.email.content.body = opening ? `${opening}<br><br>${signature}` : `<br><br>${signature}`;
-      } else if (opening) {
+      } else {
         this.email.content.body = opening;
       }
     },
@@ -1189,25 +1198,27 @@ export default {
         uploadId: null,
         // Both true until the server answers: "uploading" is what disables Send, and
         // "forwarded" is how the rebuild below tells these placeholders apart from a
-        // file the user is really uploading at the same moment.
+        // file the user is really uploading at the same moment. Together they also mean
+        // the file cannot be removed yet.
         uploading: true,
         forwarded: true,
       }));
-      this.forceDraft(session)
-        .then(() => {
-          if (!session.localId || session !== this.draftSession) {
-            // No draft could be created, or the composer has moved on to another
-            // message while this was starting. Either way these files have nothing to
-            // belong to.
-            throw new Error('No draft to forward onto');
-          }
-          return this.$emailConnectorMailBoxService.addForwardedAttachments(session.localId, email.mailRemoteId, email.folder);
-        })
+      this.forceDraft(session);
+      this.changeDraftFiles(session, async () => {
+        if (!session.localId || session !== this.draftSession) {
+          // No draft could be created, or the composer has moved on to another
+          // message while this was starting. Either way these files have nothing to
+          // belong to.
+          throw new Error('No draft to forward onto');
+        }
+        const forwarded = await this.$emailConnectorMailBoxService.addForwardedAttachments(session.localId, email.mailRemoteId, email.folder);
+        this.applyDraftRevision(session, forwarded?.draft);
+        return forwarded;
+      })
         .then(forwarded => {
           if (session !== this.draftSession) {
             return;
           }
-          this.applyDraftRevision(session, forwarded?.draft);
           // Only onto a composer that is still on screen. A drawer closed while the copy
           // was in flight has already emptied its chips, and writing them back would put
           // the closed forward's files in front of whatever is opened next.
@@ -1465,6 +1476,7 @@ export default {
       }
       const session = this.draftSession;
       this.storingImages++;
+      session.storing++;
       try {
         const uploadId = this.$uploadService.generateRandomId();
         const resolvedId = await this.$uploadService.upload(file, uploadId);
@@ -1473,7 +1485,7 @@ export default {
           name: file.name || 'image',
           mimeType: file.type,
           size: file.size,
-        });
+        }, session);
         const editor = this.$refs.emailContent && this.$refs.emailContent.editor;
         if (!stored || !stored.id || !editor || session !== this.draftSession) {
           return;
@@ -1487,6 +1499,7 @@ export default {
         this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.content.addImageError'), 'error');
       } finally {
         this.storingImages--;
+        session.storing--;
       }
     },
     /**
@@ -1846,8 +1859,9 @@ export default {
     },
     /**
      * Fills To and Cc for the way the composer was opened: a new mail takes the
-     * prefill hand-off, a reply answers the sender (everyone, on reply-all), and
-     * a forward addresses nobody — the user chooses.
+     * prefill hand-off and nothing the composer held before, a reply answers the
+     * sender (everyone, on reply-all), and a forward addresses nobody — the user
+     * chooses.
      *
      * @param {object} email - the message being replied to or forwarded, if any
      * @param {boolean} forward - whether this is a forward
@@ -1857,9 +1871,10 @@ export default {
      */
     seedRecipients(email, forward, replyAll, prefill) {
       if (!email) {
-        if (prefill?.to?.length) {
-          this.to = this.toRecipients(prefill.to);
-        }
+        this.to = this.toRecipients(prefill?.to || []);
+        this.cc = [];
+        this.bcc = [];
+        this.email.mailHeaderId = null;
         return;
       }
       if (forward) {
@@ -2055,7 +2070,8 @@ export default {
      *   reply.
      *
      * - A composer holding only what a reply prefilled has nothing to save, and must
-     *   not leave an empty draft behind.
+     *   not leave an empty draft behind. The exception is a file or a picture still going
+     *   up: it needs a draft to land on, so one is stored whatever the composer holds.
      *
      * The conversation is told in every case where a draft exists — including when the
      * save failed, because the row may well have been written before whatever failed
@@ -2079,7 +2095,10 @@ export default {
         return;
       }
       const snapshot = this.snapshotDraft();
-      if (snapshot.hasContent && (snapshot.signature !== this.savedSignature || session.localId || session.pending)) {
+      // A file or a picture still going up needs a draft to land on, and this snapshot is
+      // the last the composer can give: the close empties it.
+      const goingUp = session.storing > 0 || this.attachments.some(attachment => attachment.uploading);
+      if (goingUp || (snapshot.hasContent && (snapshot.signature !== this.savedSignature || session.localId || session.pending))) {
         this.storeDraft(session, snapshot, true, true);
       } else if (session.localId) {
         this.$root.$emit('refresh-email-box');
@@ -2287,39 +2306,62 @@ export default {
      *
      * The revision the server answers with is taken on board, because attaching is an
      * edit and the row has moved past what this composer believed. Without that, the
-     * next autosave would arrive stale and be dropped, and the words typed since the
-     * paperclip would sit unsaved until the one after it.
+     * next save would arrive stale and be dropped -- for good when it is the one a close
+     * makes. That is also why the file goes through the session's queue: the save behind
+     * it leaves with that revision.
      *
      * @param {object} entry - the uploaded attachment, carrying its upload id
-     * @returns {Promise} resolves with the stored attachment, or rejects
+     * @param {object} session - the draft session the file was picked for
+     * @returns {Promise} resolves with the stored attachment, or null when none is kept;
+     *          rejects when it cannot be stored
      */
-    async persistAttachment(entry) {
+    async persistAttachment(entry, session) {
+      if (session !== this.draftSession) {
+        // The composer has moved on to another message while this file was going up:
+        // it has nothing to belong to.
+        throw new Error('No draft to attach to');
+      }
       if (this.scheduledEdit) {
         // Kept as the upload it is: the scheduled mail takes it with its update.
         return null;
       }
-      const session = this.draftSession;
-      if (!session.localId) {
-        await this.forceDraft(session);
+      session.storing++;
+      try {
+        if (!session.localId && !session.closed) {
+          // Not once closed: the composer is empty, and the save its close made is queued.
+          this.forceDraft(session);
+        }
+        return await this.changeDraftFiles(session, async () => {
+          if (!session.localId || session !== this.draftSession) {
+            // No draft could be created, or the composer has moved on meanwhile.
+            throw new Error('No draft to attach to');
+          }
+          const draft = await this.$emailConnectorMailBoxService.addDraftAttachment(session.localId, {
+            uploadId: entry.uploadId,
+            name: entry.name,
+            mimeType: entry.mimeType,
+            size: entry.size,
+          });
+          this.applyDraftRevision(session, draft);
+          const attachments = draft?.content?.attachments || [];
+          const stored = attachments.length ? attachments[attachments.length - 1] : null;
+          if (!entry.removed || !stored) {
+            return stored;
+          }
+          // Removed while it was being stored: taken off the draft it was stored on,
+          // whatever the composer shows by now.
+          await this.$emailConnectorMailBoxService.removeDraftAttachment(session.localId, stored.id)
+            .then(removed => this.applyDraftRevision(session, removed))
+            .catch(() => this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.removeError'), 'error'));
+          return null;
+        });
+      } finally {
+        session.storing--;
       }
-      if (!session.localId || session !== this.draftSession) {
-        // No draft could be created, or the composer has moved on to another message
-        // while this file was going up. Either way this file has nothing to belong to.
-        throw new Error('No draft to attach to');
-      }
-      const draft = await this.$emailConnectorMailBoxService.addDraftAttachment(session.localId, {
-        uploadId: entry.uploadId,
-        name: entry.name,
-        mimeType: entry.mimeType,
-        size: entry.size,
-      });
-      this.applyDraftRevision(session, draft);
-      const stored = (draft?.content?.attachments || []);
-      return stored.length ? stored[stored.length - 1] : null;
     },
     /**
-     * Takes a stored file off the draft. Same revision bookkeeping as attaching, for
-     * the same reason: a detach is an edit.
+     * Takes a stored file off the draft. Same queue and revision bookkeeping as
+     * attaching, for the same reason: a detach is an edit.
      *
      * @param {object} entry - the stored attachment, carrying its own id
      * @returns {Promise} resolves once the file is off the draft
@@ -2333,11 +2375,33 @@ export default {
         return;
       }
       const session = this.draftSession;
-      if (!session.localId || !entry?.id) {
+      if (!entry?.id) {
         return;
       }
-      const draft = await this.$emailConnectorMailBoxService.removeDraftAttachment(session.localId, entry.id);
-      this.applyDraftRevision(session, draft);
+      session.storing++;
+      try {
+        await this.changeDraftFiles(session, async () => {
+          if (session.localId) {
+            this.applyDraftRevision(session, await this.$emailConnectorMailBoxService.removeDraftAttachment(session.localId, entry.id));
+          }
+        });
+      } finally {
+        session.storing--;
+      }
+    },
+    /**
+     * Runs a change of a draft's files behind what its session has queued, so that the
+     * saves asked meanwhile leave after it. A change that fails is reported to its caller
+     * only: the saves behind it still run.
+     *
+     * @param {object} session - the draft session
+     * @param {Function} change - makes the change and resolves once it is answered
+     * @returns {Promise} what the change answers
+     */
+    changeDraftFiles(session, change) {
+      const changed = session.queue.then(change);
+      session.queue = changed.catch(() => null);
+      return changed;
     },
     /**
      * Creates the draft row this composer does not have one for yet, by running one
@@ -3223,7 +3287,7 @@ export default {
       const session = this.draftSession;
       await this.forceDraft(session);
       this.savedSignature = this.composeSignature();
-      await Promise.all(uploads.map(upload => this.persistAttachment(upload)
+      await Promise.all(uploads.map(upload => this.persistAttachment(upload, session)
         .then(stored => {
           if (stored) {
             upload.id = stored.id;

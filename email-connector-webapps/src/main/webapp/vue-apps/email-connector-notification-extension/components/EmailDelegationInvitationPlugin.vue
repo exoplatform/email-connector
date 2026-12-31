@@ -236,7 +236,7 @@ export default {
      * @returns {void}
      */
     openSettings() {
-      window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-email-shared-with-me')));
     },
     /**

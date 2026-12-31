@@ -157,7 +157,7 @@ export default {
      * @returns {void}
      */
     openMailboxSearch() {
-      window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-email-box-search', {
           detail: {term: this.searchedTerm},
         })));

@@ -304,7 +304,7 @@ export default {
       }
       this.drawer = false;
       this.$root.$emit(CLOSE_FILTERS_DRAWER_EVENT);
-      window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-email-box-mail', {
           detail: {mailRemoteId: match.mailRemoteId, folder: match.folder || 'INBOX'},
         })));

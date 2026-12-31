@@ -15,7 +15,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import './extensions.js';
 import './initComponents.js';
 import * as emailConnectorContactsService from './js/EmailConnectorContactsService.js';
 

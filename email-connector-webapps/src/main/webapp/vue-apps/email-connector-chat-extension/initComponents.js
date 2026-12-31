@@ -15,12 +15,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// The contacts app's components first — the host renders its form drawer, and
-// the picker renders its list. Chat pages do not necessarily run the contacts
-// bundle, so this bundle carries them itself; re-registration is harmless when
-// both bundles happen to run on the same page (identical components, same WAR).
-import '../email-connector-contacts/initComponents.js';
-
+// The host renders the contacts app's form drawer and the picker its list: the
+// contacts module, a dependency of this one, registers them.
 import EmailConnectorChatExtensionApp from './components/EmailConnectorChatExtensionApp.vue';
 import EmailConnectorChatContactPickerDrawer from './components/EmailConnectorChatContactPickerDrawer.vue';
 

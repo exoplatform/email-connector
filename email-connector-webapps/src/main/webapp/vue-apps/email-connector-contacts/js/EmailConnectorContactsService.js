@@ -690,7 +690,7 @@ function searchMail(criteria) {
  * @returns {void}
  */
 export function openMail(result) {
-  window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+  window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
     document.dispatchEvent(new CustomEvent('open-email-box-mail', {
       detail: {
         mailRemoteId: result?.mailRemoteId,
@@ -711,10 +711,21 @@ export function openMail(result) {
  * @returns {void}
  */
 export function openMailboxSearch(term) {
-  window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+  window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
     document.dispatchEvent(new CustomEvent('open-email-box-search', {
       detail: {term},
     })));
+}
+
+/**
+ * Loads the mailbox app, then hands the platform's i18n loader to the caller: the
+ * mailbox's own door, asked of the module every page holds.
+ *
+ * @param {Function} onLoaded - called with the i18n loader, returns a promise
+ * @returns {void}
+ */
+function withMailBox(onLoaded) {
+  window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], mailBox => mailBox.loadMailBox(onLoaded));
 }
 
 /**
@@ -738,11 +749,7 @@ export function composeTo(recipient) {
  * @returns {void}
  */
 export function composeToMany(recipients) {
-  window.require([
-    'SHARED/eXoVueI18n',
-    'PORTLET/email-connector/EmailConnectorUserSetting',
-    'SHARED/emailConnectorQuickActionExtension',
-  ], exoi18n => bootstrapMailApp(exoi18n).then(() =>
+  withMailBox(exoi18n => bootstrapMailApp(exoi18n).then(() =>
     document.dispatchEvent(new CustomEvent('open-email-composer', {
       detail: {to: recipients},
     }))));
@@ -764,11 +771,7 @@ export function composeToMany(recipients) {
  * @returns {void}
  */
 export function sendByEmail(contact) {
-  window.require([
-    'SHARED/eXoVueI18n',
-    'PORTLET/email-connector/EmailConnectorUserSetting',
-    'SHARED/emailConnectorQuickActionExtension',
-  ], exoi18n => bootstrapMailApp(exoi18n).then(() =>
+  withMailBox(exoi18n => bootstrapMailApp(exoi18n).then(() =>
     document.dispatchEvent(new CustomEvent('open-email-compose-with-attachment', {
       detail: {attachment: toVCardAttachment(contact)},
     }))));
@@ -792,11 +795,7 @@ export function sendByEmail(contact) {
  * @returns {void}
  */
 export function sendManyByEmail(contacts) {
-  window.require([
-    'SHARED/eXoVueI18n',
-    'PORTLET/email-connector/EmailConnectorUserSetting',
-    'SHARED/emailConnectorQuickActionExtension',
-  ], exoi18n => bootstrapMailApp(exoi18n).then(() =>
+  withMailBox(exoi18n => bootstrapMailApp(exoi18n).then(() =>
     document.dispatchEvent(new CustomEvent('open-email-compose-with-attachment', {
       detail: {attachment: toSelectionAttachment(contacts)},
     }))));
@@ -900,7 +899,10 @@ async function bootstrapMailApp(exoi18n) {
     const parent = document.createElement('div');
     parent.id = appId;
     document.querySelector('#vuetify-apps').appendChild(parent);
-    await initEmailApp(appId, exoi18n);
+    await initEmailApp(appId, exoi18n).catch(error => {
+      parent.remove();
+      throw error;
+    });
   }
 }
 
@@ -918,8 +920,8 @@ function initEmailApp(appId, exoi18n) {
     `/email-connector/i18n/locale.portlet.emailConnector.emailConnectorUserSetting?lang=${lang}`,
     `/email-connector/i18n/locale.portlet.emailConnector.emailConnectorMailBox?lang=${lang}`,
   ];
-  return new Promise(resolve => exoi18n.loadLanguageAsync(lang, urls)
-    .then(i18n => Vue.createApp({
+  return exoi18n.loadLanguageAsync(lang, urls)
+    .then(i18n => new Promise(resolve => Vue.createApp({
       template: `<email-connector-mail-box-app id="${appId}" />`,
       mounted() {
         resolve();

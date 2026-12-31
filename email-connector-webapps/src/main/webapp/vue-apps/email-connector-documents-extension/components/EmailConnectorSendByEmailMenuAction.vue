@@ -37,14 +37,12 @@ export default {
     // dependency-free.
     sendByEmail() {
       const attachment = this.toAttachment(this.file);
-      // Load the email bundles on demand: the connectors drawer (user setting) and
-      // the mailbox app (which registers <email-connector-mail-box-app> + the
-      // 'open-email-compose-with-attachment' listener).
-      window.require([
-        'SHARED/eXoVueI18n',
-        'PORTLET/email-connector/EmailConnectorUserSetting',
-        'SHARED/emailConnectorQuickActionExtension',
-      ], exoi18n => this.bootstrapAndCompose(exoi18n, attachment));
+      // The mailbox's own door loads the email bundles on demand: the connectors
+      // drawer (user setting) and the mailbox app (which registers
+      // <email-connector-mail-box-app> + the 'open-email-compose-with-attachment'
+      // listener).
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'],
+        mailBox => mailBox.loadMailBox(exoi18n => this.bootstrapAndCompose(exoi18n, attachment)));
     },
     // Maps a Documents node to the attachment shape the email composer's
     // addFromDriveDocument() expects (it downloads /v1/documents/content/{id} then
@@ -71,7 +69,10 @@ export default {
         const parent = document.createElement('div');
         parent.id = appId;
         document.querySelector('#vuetify-apps').appendChild(parent);
-        await this.initEmailApp(appId, exoi18n);
+        await this.initEmailApp(appId, exoi18n).catch(error => {
+          parent.remove();
+          throw error;
+        });
       }
       document.dispatchEvent(new CustomEvent('open-email-compose-with-attachment', {
         detail: { attachment },
@@ -83,8 +84,8 @@ export default {
         `/email-connector/i18n/locale.portlet.emailConnector.emailConnectorUserSetting?lang=${lang}`,
         `/email-connector/i18n/locale.portlet.emailConnector.emailConnectorMailBox?lang=${lang}`,
       ];
-      return new Promise(resolve => exoi18n.loadLanguageAsync(lang, urls)
-        .then(i18n => Vue.createApp({
+      return exoi18n.loadLanguageAsync(lang, urls)
+        .then(i18n => new Promise(resolve => Vue.createApp({
           template: `<email-connector-mail-box-app id="${appId}" />`,
           mounted() {
             resolve();

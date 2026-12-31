@@ -113,7 +113,7 @@ async function addToContacts(username) {
  */
 function openContactCard(contactId) {
   if (contactId) {
-    window.require(['SHARED/emailConnectorContactsQuickActionExtension'], () =>
+    window.require(['SHARED/emailConnectorContactsOpenerQuickActionExtension'], () =>
       document.dispatchEvent(new CustomEvent('open-contacts-drawer', {
         detail: {contactId},
       })));

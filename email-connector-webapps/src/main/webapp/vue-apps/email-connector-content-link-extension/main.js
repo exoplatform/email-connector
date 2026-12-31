@@ -78,7 +78,7 @@ async function openMail(emailId) {
     showPrivateMailAlert();
     return;
   }
-  window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+  window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
     document.dispatchEvent(new CustomEvent('open-email-box-mail', {detail: openingOf(email)})));
 }
 

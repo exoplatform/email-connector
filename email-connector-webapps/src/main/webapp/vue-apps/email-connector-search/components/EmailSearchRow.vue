@@ -264,7 +264,7 @@ export default {
       // A hit of a mailbox shared with the user names that mailbox too (EXO-90554): the
       // drawer opens on it, as the switcher would, so the message reads with that
       // mailbox's band and controls rather than as the user's own.
-      window.require(['SHARED/emailConnectorQuickActionExtension'], () =>
+      window.require(['SHARED/emailConnectorMailOpenerQuickActionExtension'], () =>
         document.dispatchEvent(new CustomEvent('open-email-box-mail', {
           detail: {
             mailRemoteId: this.result?.mailRemoteId,

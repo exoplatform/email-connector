@@ -59,6 +59,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <span class="text-truncate ms-2 caption" style="max-width: 160px;">{{ item.name }}</span>
         <span class="text-light-color caption ms-2">{{ humanFileSize(item.size) }}</span>
         <v-btn
+          v-if="!beingCopied(item)"
           icon
           x-small
           class="ms-1"
@@ -70,6 +71,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     </div>
     <v-btn
       v-if="documentsDeployed && items.length"
+      :disabled="items.some(beingCopied)"
       text
       small
       color="primary"
@@ -124,6 +126,11 @@ export default {
     // when the shared list drawer opens one of them.
     draftLocalId: {
       type: String,
+      default: null,
+    },
+    // The composer's draft session, taken when a file is picked: the message it is for
+    draftSession: {
+      type: Object,
       default: null,
     },
   },
@@ -307,6 +314,8 @@ export default {
       }
     },
     async addFromDriveDocument(doc) {
+      // Taken before the download: another message may be open once the file is up
+      const session = this.draftSession;
       const entry = this.pushPending(doc.title || doc.name, doc.mimetype || doc.mimeType, doc.size, doc);
       try {
         const downloadUrl = doc.downloadUrl
@@ -317,7 +326,7 @@ export default {
         }
         const blob = await response.blob();
         const file = new File([blob], entry.name, { type: entry.mimeType || blob.type });
-        await this.uploadFile(file, entry);
+        await this.uploadFile(file, entry, session);
       } catch (e) {
         this.failPending(entry);
       }
@@ -333,7 +342,7 @@ export default {
           return;
         }
         const entry = this.pushPending(file.name, file.type, file.size, null);
-        this.uploadFile(file, entry).catch(() => this.failPending(entry));
+        this.uploadFile(file, entry, this.draftSession).catch(() => this.failPending(entry));
       });
     },
     // Uploads a File to the commons upload service and, as soon as it has an upload
@@ -344,15 +353,20 @@ export default {
     // is what the Send button reads to stay disabled, and a file that has reached the
     // commons upload but not yet the draft is exactly as unsendable as one still going
     // up. The user is told a file is on its way, and it is.
-    async uploadFile(file, entry) {
+    async uploadFile(file, entry, session) {
       const uploadId = this.$uploadService.generateRandomId();
       const resolvedId = await this.$uploadService.upload(file, uploadId);
       if (!resolvedId) {
         throw new Error('Upload failed');
       }
+      if (entry.removed) {
+        // Removed while it was going up: released, and nothing stored.
+        this.$uploadService.deleteUpload(resolvedId);
+        return;
+      }
       entry.uploadId = resolvedId;
       if (this.persist) {
-        const stored = await this.persist(entry);
+        const stored = await this.persist(entry, session);
         if (stored) {
           // From here the file belongs to the draft, not to this session. Its own id
           // is how it is downloaded and removed; the upload id is dropped because the
@@ -399,7 +413,10 @@ export default {
         this.items.splice(index, 1);
         this.sync();
       }
-      this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+      // A file the user removed has nothing left to report.
+      if (!entry?.removed) {
+        this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+      }
     },
     // Takes a file off the composed mail. Where it goes depends on where it got to: a
     // file already on the draft is removed through the draft (and its bytes recorded
@@ -410,11 +427,16 @@ export default {
     // recoverable; a chip that lingers under a click is not.
     removeAttachment(index) {
       const attachment = this.items[index];
+      if (attachment) {
+        // Read by what is still under way for this file, which then keeps nothing of it.
+        attachment.removed = true;
+      }
       if (attachment && attachment.stored && this.unpersist) {
         this.unpersist(attachment).catch(() => {
-          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.removeError'), 'error');
         });
-      } else if (attachment && attachment.uploadId) {
+      } else if (attachment && attachment.uploadId && !attachment.uploading) {
+        // Not while the draft is taking it: the store is followed by its removal.
         this.$uploadService.deleteUpload(attachment.uploadId);
       }
       this.items.splice(index, 1);
@@ -426,6 +448,11 @@ export default {
     sync() {
       this.lastEmitted = this.items.slice();
       this.$emit('input', this.lastEmitted);
+    },
+    // A forward's file until its copy has ended: the copy takes every file of the
+    // message, so none can be removed before, here or from the shared list drawer.
+    beingCopied(item) {
+      return !!(item.uploading && item.forwarded);
     },
     getIconClass(mimeType) {
       return this.$emailConnectorMailBoxService.getAttachmentIcon(mimeType || '').class;

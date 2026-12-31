@@ -1733,13 +1733,18 @@ export function addForwardedAttachments(draftLocalId, mailRemoteId, folder) {
  *
  * @param {string} draftLocalId the draft's local id
  * @param {Number} attachmentId the attachment's own id
- * @returns {Promise} resolves with the draft as it now stands
+ * @returns {Promise} resolves with the draft as it now stands, or null when the file was
+ *          no longer on it
  */
 export function removeDraftAttachment(draftLocalId, attachmentId) {
   return fetch(`/email-connector/rest/email-box/drafts/${encodeURIComponent(draftLocalId)}/attachments/${attachmentId}`, {
     credentials: 'include',
     method: 'DELETE'
   }).then(resp => {
+    // 404 is an answer here, as for a save: the file, or its draft, is already gone.
+    if (resp?.status === 404) {
+      return null;
+    }
     if (!resp?.ok) {
       throw new Error('Error when removing the file from the draft');
     }
@@ -2668,7 +2673,7 @@ export function addAttachmentToContacts(attachment, messages = {}) {
     // The listener lives in a QuickActionsGrp module a page may have defined
     // without executing — require it first, or the first click's event lands
     // on nobody (the favorites item and the profile action learned the same).
-    new Promise(resolve => window.require(['SHARED/emailConnectorContactsQuickActionExtension'], () => {
+    new Promise(resolve => window.require(['SHARED/emailConnectorContactsOpenerQuickActionExtension'], () => {
       document.dispatchEvent(new CustomEvent('open-contacts-drawer', {detail: {prefill}}));
       resolve();
     }))
