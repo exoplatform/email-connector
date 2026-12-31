@@ -431,7 +431,7 @@ export default {
       }
       if (attachment && attachment.stored && this.unpersist) {
         this.unpersist(attachment).catch(() => {
-          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+          this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.removeError'), 'error');
         });
       } else if (attachment && attachment.uploadId && !attachment.uploading) {
         // Not while the draft is taking it: the store is followed by its removal.
