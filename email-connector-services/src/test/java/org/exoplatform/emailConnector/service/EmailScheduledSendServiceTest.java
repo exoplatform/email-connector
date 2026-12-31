@@ -297,7 +297,8 @@ public class EmailScheduledSendServiceTest {
    * An edit of a scheduled mail's content runs in the mailbox service's transaction and
    * takes the schedule row there, first: kept date, the row taken for the edit; a new
    * date, the row rescheduled in the same step; the new files' uploads released after.
-   * The answer names the revision written (EXO-98514).
+   * The answer names the revision written (EXO-98514), also when another window cancels
+   * the mail right after.
    *
    * @throws Exception never
    */
@@ -327,6 +328,12 @@ public class EmailScheduledSendServiceTest {
     when(storage.reschedule(eq(USER), eq(LOCAL_ID), any(Date.class), eq("UTC"), any(Date.class))).thenReturn(true);
     service.updateContent(LOCAL_ID, draft(), null, later, "UTC", USER);
     verify(storage).reschedule(eq(USER), eq(LOCAL_ID), eq(new Date(later)), eq("UTC"), any(Date.class));
+
+    when(storage.get(USER, LOCAL_ID)).thenReturn(null);
+    ScheduledEmail cancelledSince = service.updateContent(LOCAL_ID, draft(), null, null, null, USER);
+    assertEquals(LOCAL_ID, cancelledSince.getDraftLocalId());
+    assertEquals(5L, cancelledSince.getDraftRevision());
+    assertNull(cancelledSince.getStatus());
   }
 
   /**

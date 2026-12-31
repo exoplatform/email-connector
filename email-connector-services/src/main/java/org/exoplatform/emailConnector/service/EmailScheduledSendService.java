@@ -430,7 +430,8 @@ public class EmailScheduledSendService {
    * @param scheduledDate the new instant, epoch milliseconds, or null to keep the date
    * @param timeZone the zone it was chosen in, with a new date
    * @param username the owner
-   * @return the scheduled mail, with the revision of the text this update wrote
+   * @return the scheduled mail, with the revision of the text this update wrote; without
+   *         a status when it was cancelled or sent right after
    * @throws IllegalAccessException if the owner may not use their mailbox
    * @throws ObjectNotFoundException if the owner has no such scheduled mail
    * @throws IllegalArgumentException a message code: no recipient, invalid zone, date
@@ -472,8 +473,15 @@ public class EmailScheduledSendService {
                                           .toList());
     }
     LOG.info("The content of a scheduled mail of user {} was updated", username);
-    ScheduledEmail scheduled = toScheduledEmail(emailScheduledSendStorage.get(username, draftLocalId));
-    scheduled.setDraftRevision(updated == null ? null : updated.getDraftRevision());
+    EmailScheduledSend row = emailScheduledSendStorage.get(username, draftLocalId);
+    if (row == null) {
+      // Cancelled or sent since the update was committed: the update is still answered.
+      row = new EmailScheduledSend();
+      row.setUserId(username);
+      row.setDraftLocalId(draftLocalId);
+    }
+    ScheduledEmail scheduled = toScheduledEmail(row, updated);
+    scheduled.setDraftRevision(updated.getDraftRevision());
     return scheduled;
   }
 

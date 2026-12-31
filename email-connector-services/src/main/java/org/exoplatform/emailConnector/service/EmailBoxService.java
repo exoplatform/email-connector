@@ -13134,7 +13134,7 @@ public class EmailBoxService {
     lock.lock();
     try {
       // The schedule row first, before anything is read: an edit still open is waited for,
-      // so what is read next is what it committed, whatever the isolation level.
+      // so what is read next is what it committed.
       takeSchedule.take();
       UserEmailSetting userEmailSetting = userEmailSettingService.getUserEmailSetting(username);
       if (userEmailSetting.getEmailConnectorId() == null
