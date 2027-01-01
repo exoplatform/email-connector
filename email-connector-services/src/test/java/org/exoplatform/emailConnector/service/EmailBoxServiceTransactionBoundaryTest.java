@@ -52,6 +52,7 @@ import org.exoplatform.emailConnector.model.MailFolder;
 import org.exoplatform.emailConnector.model.UserEmailSetting;
 import org.exoplatform.emailConnector.provider.EmailCredentialsResolver;
 import org.exoplatform.emailConnector.storage.EmailBoxStorage;
+import org.exoplatform.emailConnector.storage.EmailKeptDraftStorage;
 import org.exoplatform.emailConnector.storage.EmailReadReceiptAnswerStorage;
 import org.exoplatform.emailConnector.storage.EmailScheduledSendStorage;
 import org.exoplatform.emailConnector.storage.EmailSyncStateStorage;
@@ -75,7 +76,7 @@ import io.meeds.social.category.service.CategoryService;
  */
 @DataJpaTest(showSql = false)
 @EnableAutoConfiguration
-@Import({ EmailBoxStorage.class, EmailBoxService.class })
+@Import({ EmailBoxStorage.class, EmailKeptDraftStorage.class, EmailBoxService.class })
 @TestPropertySource(properties = { "spring.liquibase.enabled=true",
     "spring.liquibase.change-log=classpath:db/changelog/emailConnector-rdbms.db.changelog-master.xml",
     "spring.jpa.hibernate.ddl-auto=none" })

@@ -227,6 +227,8 @@ import org.exoplatform.emailConnector.model.EmailSyncState;
 import org.exoplatform.emailConnector.model.ScheduledSendError;
 import org.exoplatform.emailConnector.model.ScheduledSendStatus;
 import org.exoplatform.emailConnector.model.ForwardedAttachments;
+import org.exoplatform.emailConnector.model.KeptDraft;
+import org.exoplatform.emailConnector.model.KeptDraftFile;
 import org.exoplatform.emailConnector.model.SharedMailboxSearchFolders;
 import org.exoplatform.emailConnector.model.SharedMailboxSearchScope;
 import org.exoplatform.emailConnector.model.SyncStatus;
@@ -241,6 +243,7 @@ import org.exoplatform.emailConnector.plugin.EmailCategoryPlugin;
 import org.exoplatform.emailConnector.provider.EmailCredentialsResolver;
 import org.exoplatform.emailConnector.provider.EmailDocumentReader;
 import org.exoplatform.emailConnector.storage.EmailBoxStorage;
+import org.exoplatform.emailConnector.storage.EmailKeptDraftStorage;
 import org.exoplatform.emailConnector.storage.EmailReadReceiptAnswerStorage;
 import org.exoplatform.emailConnector.storage.EmailScheduledSendStorage;
 import org.exoplatform.emailConnector.service.filters.FilterRunContext;
@@ -796,6 +799,21 @@ public class EmailBoxService {
                                                           Pattern.compile("/email-box/drafts/[^/]+/attachments/(\\d+)(?:[?#].*)?$");
 
   /**
+   * The address of a file of a draft, anywhere in a text. At most 18 digits, which a
+   * {@code long} always holds.
+   */
+  private static final Pattern    DRAFT_ATTACHMENT_ADDRESS                                  =
+                                                           Pattern.compile("/email-box/drafts/[^/\"'<>\\s]{1,200}/attachments/(\\d{1,18})(?!\\d)");
+
+  /** An image of a text, whole. */
+  private static final Pattern    IMAGE_TAG                                                 =
+                                            Pattern.compile("<img\\b[^<>]*+>", Pattern.CASE_INSENSITIVE);
+
+  /** The local id a client may choose for a draft: a UUID, as the ones made here. */
+  private static final Pattern    DRAFT_LOCAL_ID                                            =
+                                                 Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+
+  /**
    * A composer image address that names the sender's signature image — the one
    * endpoint {@code EmailSignatureService#SIGNATURE_IMAGE_PATH} serves, custom
    * picture or company logo alike. Tolerant of a trailing query for the same
@@ -1081,6 +1099,15 @@ public class EmailBoxService {
   private static final String     DEFAULT_ATTACHMENT_NAME                                     = "attachment";
 
   /**
+   * The most files one text may be kept with as a new draft, its pictures included: far more
+   * than a mail has, and a bound on what one request reads.
+   */
+  public static final int         MAX_KEPT_FILES                                              = 500;
+
+  // What a picture of a kept text is named when its row is gone: the text says no name.
+  private static final String     DEFAULT_PICTURE_NAME                                        = "image";
+
+  /**
    * The most documents one call may attach to a draft, counted once trimmed and
    * deduplicated. The draft tools refuse a call over it before saving anything
    * ({@code EmailMcpTool#requireDraftDocuments}), and their schemas carry it as the
@@ -1238,6 +1265,9 @@ public class EmailBoxService {
 
   @Autowired
   private EmailBoxStorage         emailBoxStorage;
+
+  @Autowired
+  private EmailKeptDraftStorage   emailKeptDraftStorage;
 
   @Autowired
   private SettingService          settingService;
@@ -12087,16 +12117,7 @@ public class EmailBoxService {
       }
       Email toStore;
       if (stored == null) {
-        EmailDelegation share = firstSaveShare(draft, username);
-        Long shareId = share == null ? null : share.getId();
-        String sendMode = incomingDraftSendMode(draft.getSendMode(), shareId);
-        toStore = buildFirstDraftRevision(draft,
-                                          draftLocalId,
-                                          username,
-                                          userEmailSetting,
-                                          messageIdAddress(share, sendMode, userEmailSetting));
-        toStore.setSendDelegationId(shareId);
-        toStore.setSendMode(sendMode);
+        toStore = buildFirstSave(draft, draftLocalId, username, userEmailSetting);
       } else {
         toStore = buildNextDraftRevision(draft, stored);
       }
@@ -12129,6 +12150,386 @@ public class EmailBoxService {
       return uploadDraft(saved, username, userEmailSetting);
     } finally {
       lock.unlock();
+    }
+  }
+
+  /**
+   * The row of a draft's first save, in the mailbox and the name it asks for.
+   *
+   * @param draft the composed draft
+   * @param draftLocalId the local id to store it under
+   * @param username the mailbox owner
+   * @param userEmailSetting the owner's mailbox
+   * @return the draft to store
+   * @throws IllegalArgumentException as {@link #saveDraft} does, for a share or a name that
+   *           cannot be recorded
+   */
+  private Email buildFirstSave(Email draft, String draftLocalId, String username, UserEmailSetting userEmailSetting) {
+    EmailDelegation share = firstSaveShare(draft, username);
+    Long shareId = share == null ? null : share.getId();
+    String sendMode = incomingDraftSendMode(draft.getSendMode(), shareId);
+    Email toStore = buildFirstDraftRevision(draft,
+                                            draftLocalId,
+                                            username,
+                                            userEmailSetting,
+                                            messageIdAddress(share, sendMode, userEmailSetting));
+    toStore.setSendDelegationId(shareId);
+    toStore.setSendMode(sendMode);
+    return toStore;
+  }
+
+  /**
+   * Keeps a text as a new draft with its files, in one step (EXO-98726): the draft
+   * appears with its text and every file that can be carried, or not at all.
+   * <p>
+   * The files are copied from the draft the text was written in, so that each draft owns
+   * its own, and the pictures of the text are pointed at their copies. Each is looked up by
+   * its id, that draft and the user: one that is not the user's is not found. A file just
+   * added is an upload, taken by its id as {@link #addDraftAttachment} takes it. One
+   * that is gone, cannot be read, or would take the draft over the size a mail may carry
+   * -- by what its row says, then by the bytes read, never by what the client says -- is left
+   * out and named,
+   * and a picture left out is taken off the text.
+   * <p>
+   * The copies go to the file store first, then the draft and its files are written in
+   * one transaction: when either fails nothing is kept, and the copies already made are
+   * recorded as unreferenced. The uploads are left to the client, which releases them once it
+   * has the answer: it may have to ask for them again.
+   * <p>
+   * The client chooses the local id, so that a request whose answer was lost can be made
+   * again: the draft already kept under it is answered as it stands. Sent or deleted since, it
+   * is not known any more, and is created again. A text changed since is asked for under
+   * another id.
+   *
+   * @param draft the draft to create, its {@code draftLocalId} a UUID its client chose
+   * @param sourceDraftLocalId the draft the text was written in, may be null
+   * @param files the files the text showed, may be null
+   * @param username the mailbox owner
+   * @param pushToServer whether to also upload the draft to the mail server
+   * @return the draft as stored, the names of the files it does not have, and the ids of the
+   *         copies
+   * @throws IllegalAccessException if the user may not use their mailbox
+   * @throws IllegalArgumentException {@code emailConnector.drafts.keep.invalidLocalId},
+   *           {@code .tooManyFiles} over {@link #MAX_KEPT_FILES} files, or as {@link #saveDraft} does on a first save
+   * @throws IllegalStateException {@code emailConnector.drafts.keep.fileNotStored} when the
+   *           file store did not take a copy: nothing is kept then
+   */
+  public KeptDraft keepAsNewDraft(Email draft,
+                                  String sourceDraftLocalId,
+                                  List<KeptDraftFile> files,
+                                  String username,
+                                  boolean pushToServer) throws IllegalAccessException {
+    UserEmailSetting userEmailSetting = userEmailSettingService.getUserEmailSetting(username);
+    if (userEmailSetting.getEmailConnectorId() == null
+        || !userEmailSettingService.canConnect(Long.parseLong(userEmailSetting.getEmailConnectorId()), username)) {
+      throw new IllegalAccessException(String.format(USER_NOT_ALLOWED_FOR_SAVE_DRAFT_MESSAGE, username));
+    }
+    String draftLocalId = draft.getDraftLocalId();
+    if (draftLocalId == null || !DRAFT_LOCAL_ID.matcher(draftLocalId).matches()) {
+      throw new IllegalArgumentException("emailConnector.drafts.keep.invalidLocalId");
+    }
+    String body = draft.getContent() == null ? null : draft.getContent().getBody();
+    List<KeptDraftFile> asked = filesToKeep(files, body);
+    if (asked.size() > MAX_KEPT_FILES) {
+      throw new IllegalArgumentException("emailConnector.drafts.keep.tooManyFiles");
+    }
+    bringSourceFilesOver(sourceDraftLocalId, asked, username, userEmailSetting);
+    ReentrantLock lock = draftLocks.computeIfAbsent(draftLockKey(username, draftLocalId), key -> new ReentrantLock());
+    lock.lock();
+    try {
+      Email stored = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      if (stored != null) {
+        return alreadyKept(stored, asked, sourceDraftLocalId, username);
+      }
+      Email toStore = buildFirstSave(draft, draftLocalId, username, userEmailSetting);
+      toStore.setDraftRevision(1L);
+      // The text only: the client does not say which files the row has.
+      EmailContent content = new EmailContent(body);
+      content.setHtml(true);
+      toStore.setContent(content);
+      List<String> notKept = new ArrayList<>();
+      Map<String, EmailAttachment> copies = new LinkedHashMap<>();
+      Map<String, Long> copyIds;
+      try {
+        copyFilesToKeep(asked, sourceDraftLocalId, username, copies, notKept);
+        copyIds = emailKeptDraftStorage.createDraft(toStore, copies, newIds -> withPicturesOf(body, draftLocalId, newIds));
+      } catch (RuntimeException e) {
+        recordUnusedCopies(copies.values(), draftLocalId, username);
+        throw e;
+      }
+      Email saved = emailBoxStorage.getDraftByLocalId(username, draftLocalId);
+      tellDraftChanged(username, saved);
+      if (pushToServer && isServerDraftsEnabled() && draftFilesAreAllReadable(saved, username)) {
+        saved = uploadDraft(saved, username, userEmailSetting);
+      }
+      return new KeptDraft(saved, notKept, copyIds);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * The files a kept text is to carry, each once: those its client names, and the
+   * pictures its text points at.
+   *
+   * @param files what the client names, may be null
+   * @param body the text, may be null
+   * @return the files, in that order
+   */
+  private List<KeptDraftFile> filesToKeep(List<KeptDraftFile> files, String body) {
+    Map<Object, KeptDraftFile> asked = new LinkedHashMap<>();
+    if (files != null) {
+      files.stream().filter(Objects::nonNull).forEach(file -> {
+        if (file.getId() != null) {
+          asked.putIfAbsent(file.getId(), new KeptDraftFile(file.getId(), null, file.getName(), file.getMimeType()));
+        } else if (StringUtils.isNotBlank(file.getUploadId())) {
+          asked.putIfAbsent(file.getUploadId(), file);
+        }
+      });
+    }
+    Matcher picture = DRAFT_ATTACHMENT_ADDRESS.matcher(StringUtils.defaultString(body));
+    while (picture.find()) {
+      Long id = Long.valueOf(picture.group(1));
+      asked.putIfAbsent(id, new KeptDraftFile(id, null, DEFAULT_PICTURE_NAME, null));
+    }
+    return new ArrayList<>(asked.values());
+  }
+
+  /**
+   * Brings over the files of the source draft that are still only in its copy on the mail
+   * server, when the kept text shows one. A file that cannot be brought over is then
+   * found unreadable, and named.
+   *
+   * @param sourceDraftLocalId the draft the text was written in, may be null
+   * @param asked the files the kept text is to carry
+   * @param username the mailbox owner
+   * @param userEmailSetting the owner's mailbox
+   */
+  private void bringSourceFilesOver(String sourceDraftLocalId,
+                                    List<KeptDraftFile> asked,
+                                    String username,
+                                    UserEmailSetting userEmailSetting) {
+    Set<Long> ids = asked.stream().map(KeptDraftFile::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+    if (StringUtils.isBlank(sourceDraftLocalId) || ids.isEmpty()) {
+      return;
+    }
+    if (remoteDraftParts(emailBoxStorage.getDraftAttachments(username, sourceDraftLocalId)).stream()
+                                                                                          .noneMatch(part -> ids.contains(part.getId()))) {
+      return;
+    }
+    ReentrantLock lock = draftLocks.computeIfAbsent(draftLockKey(username, sourceDraftLocalId), key -> new ReentrantLock());
+    lock.lock();
+    try {
+      Email source = emailBoxStorage.getDraftByLocalId(username, sourceDraftLocalId);
+      if (source != null) {
+        materializeRemoteDraftParts(source, username, userEmailSetting);
+      }
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * Copies into the file store the files a kept text is to carry, one at a time.
+   *
+   * @param asked the files
+   * @param sourceDraftLocalId the draft the text was written in, may be null
+   * @param username the mailbox owner
+   * @param copies filled with the copies, each by what the answer names it by ({@link #keyOf})
+   * @param notKept filled with the names of the files left out
+   * @throws IllegalStateException when the file store did not take a copy
+   */
+  private void copyFilesToKeep(List<KeptDraftFile> asked,
+                               String sourceDraftLocalId,
+                               String username,
+                               Map<String, EmailAttachment> copies,
+                               List<String> notKept) {
+    long total = 0;
+    for (KeptDraftFile file : asked) {
+      EmailAttachment row = sourceFile(file, sourceDraftLocalId, username);
+      String name = nameToKeep(file, row);
+      boolean tooLarge = total + knownSize(file, row) > MAX_OUTGOING_ATTACHMENTS_SIZE;
+      byte[] bytes = tooLarge ? null : bytesToKeep(file, row);
+      if (bytes == null || total + bytes.length > MAX_OUTGOING_ATTACHMENTS_SIZE) {
+        LOG.warn("The file {} does not follow the text user {} keeps as a new draft: {}",
+                 name,
+                 username,
+                 bytes == null && !tooLarge ? "it cannot be read" : "the draft would be too large to send");
+        notKept.add(name);
+        continue;
+      }
+      String mimeType = StringUtils.defaultIfBlank(row == null ? file.getMimeType() : row.getMimeType(),
+                                                   DEFAULT_ATTACHMENT_MIME_TYPE);
+      Long fileId = emailBoxStorage.saveAttachmentFileItem(bytes, name, mimeType);
+      if (fileId == null) {
+        throw new IllegalStateException("emailConnector.drafts.keep.fileNotStored");
+      }
+      total += bytes.length;
+      EmailAttachment copy = new EmailAttachment();
+      copy.setName(name);
+      copy.setMimeType(mimeType);
+      copy.setFileId(fileId);
+      copy.setSize((long) bytes.length);
+      copies.put(keyOf(file), copy);
+    }
+  }
+
+  /**
+   * The row of a file on the draft a kept text was written in, when it is the user's.
+   *
+   * @param file the file asked for
+   * @param sourceDraftLocalId that draft, may be null
+   * @param username the mailbox owner
+   * @return the row, or null
+   */
+  private EmailAttachment sourceFile(KeptDraftFile file, String sourceDraftLocalId, String username) {
+    return file.getId() == null || StringUtils.isBlank(sourceDraftLocalId) ? null
+                                                                          : emailBoxStorage.getDraftAttachment(username,
+                                                                                                               sourceDraftLocalId,
+                                                                                                               file.getId());
+  }
+
+  /**
+   * The name a file is kept, or reported missing, under.
+   *
+   * @param file the file asked for
+   * @param row its row on the source draft, may be null
+   * @return its stored name, else the one its client shows
+   */
+  private String nameToKeep(KeptDraftFile file, EmailAttachment row) {
+    return StringUtils.firstNonBlank(row == null ? null : row.getName(), file.getName(), DEFAULT_ATTACHMENT_NAME);
+  }
+
+  /**
+   * The bytes of a file a kept text is to carry.
+   *
+   * @param file the file asked for
+   * @param row its row on the source draft, null for an upload or a file not found
+   * @return its content, or null when it is gone or cannot be read
+   */
+  private byte[] bytesToKeep(KeptDraftFile file, EmailAttachment row) {
+    if (file.getId() == null) {
+      return emailBoxStorage.getUploadBytes(file.getUploadId());
+    }
+    FileItem fileItem = row == null || row.getFileId() == null ? null : emailBoxStorage.getAttachmentFileItem(row.getFileId());
+    return fileItem == null ? null : fileItem.getAsByte();
+  }
+
+  /**
+   * The answer to a request made again for a draft an earlier one kept: each file asked for
+   * is matched with one the draft has, by its name and its size. A picture whose draft is gone
+   * since has lost its name: those pictures are matched in their order when as many are left,
+   * else all are named, since which one is missing is not known.
+   *
+   * @param stored the draft as it stands
+   * @param asked the files asked for
+   * @param sourceDraftLocalId the draft the text was written in, may be null
+   * @param username the mailbox owner
+   * @return the draft, the files missing on it, and the copies found
+   */
+  private KeptDraft alreadyKept(Email stored, List<KeptDraftFile> asked, String sourceDraftLocalId, String username) {
+    List<EmailAttachment> present = new ArrayList<>(draftAttachmentRows(stored));
+    present.sort(Comparator.comparing(EmailAttachment::getId));
+    List<String> names = new ArrayList<>();
+    Map<String, Long> copies = new HashMap<>();
+    List<KeptDraftFile> unnamed = new ArrayList<>();
+    for (KeptDraftFile file : asked) {
+      EmailAttachment row = sourceFile(file, sourceDraftLocalId, username);
+      if (row == null && file.getId() != null && DEFAULT_PICTURE_NAME.equals(file.getName())) {
+        unnamed.add(file);
+        continue;
+      }
+      String name = nameToKeep(file, row);
+      EmailAttachment copy = present.stream()
+                                    .filter(candidate -> name.equals(candidate.getName())
+                                        && (row == null || row.getSize() == null || row.getSize().equals(candidate.getSize())))
+                                    .findFirst()
+                                    .orElse(null);
+      if (copy != null) {
+        present.remove(copy);
+        copies.put(keyOf(file), copy.getId());
+      } else {
+        names.add(name);
+      }
+    }
+    List<EmailAttachment> pictures = present.stream()
+                                            .filter(row -> StringUtils.startsWithIgnoreCase(row.getMimeType(), "image/"))
+                                            .toList();
+    for (int i = 0; i < unnamed.size(); i++) {
+      if (pictures.size() == unnamed.size()) {
+        copies.put(keyOf(unnamed.get(i)), pictures.get(i).getId());
+      } else {
+        names.add(DEFAULT_PICTURE_NAME);
+      }
+    }
+    return new KeptDraft(stored, names, copies);
+  }
+
+  /**
+   * What the answer names a file asked for by.
+   *
+   * @param file the file
+   * @return the id of the file it is copied from, or its upload id
+   */
+  private String keyOf(KeptDraftFile file) {
+    return file.getId() == null ? file.getUploadId() : String.valueOf(file.getId());
+  }
+
+  /**
+   * The size of a file a kept text is to carry, as known before reading it: enough to leave
+   * out one that is far too large without loading it.
+   *
+   * @param file the file asked for
+   * @param row its row on the source draft, null for an upload or a file not found
+   * @return its size in bytes, 0 when it is not known
+   */
+  private long knownSize(KeptDraftFile file, EmailAttachment row) {
+    if (file.getId() == null) {
+      return emailBoxStorage.getUploadSize(file.getUploadId());
+    }
+    return row == null || row.getSize() == null ? 0 : row.getSize();
+  }
+
+  /**
+   * A text whose pictures point at their copies on the draft it is kept in. A picture that
+   * was not copied is taken off: it would reach the recipient as a link they cannot open.
+   *
+   * @param body the text, may be null
+   * @param draftLocalId the draft it is kept in
+   * @param newIds the id of each copy, by the id of the picture it is made from
+   * @return the text to store
+   */
+  private static String withPicturesOf(String body, String draftLocalId, Map<String, Long> newIds) {
+    if (body == null) {
+      return null;
+    }
+    String kept = IMAGE_TAG.matcher(body).replaceAll(tag -> {
+      Matcher address = DRAFT_ATTACHMENT_ADDRESS.matcher(tag.group());
+      boolean missing = address.find() && !newIds.containsKey(String.valueOf(Long.valueOf(address.group(1))));
+      return missing ? "" : Matcher.quoteReplacement(tag.group());
+    });
+    return DRAFT_ATTACHMENT_ADDRESS.matcher(kept).replaceAll(address -> {
+      Long newId = newIds.get(String.valueOf(Long.valueOf(address.group(1))));
+      return Matcher.quoteReplacement(newId == null ? address.group()
+                                                    : "/email-box/drafts/" + draftLocalId + "/attachments/" + newId);
+    });
+  }
+
+  /**
+   * Records as unreferenced the copies made for a draft that was not created. Not when the
+   * draft is there after all, its commit having been reported as failed.
+   *
+   * @param copies the copies made
+   * @param draftLocalId the draft they were made for
+   * @param username the mailbox owner
+   */
+  private void recordUnusedCopies(Collection<EmailAttachment> copies, String draftLocalId, String username) {
+    try {
+      if (!copies.isEmpty() && emailBoxStorage.getDraftByLocalId(username, draftLocalId) == null) {
+        emailBoxStorage.recordOrphanFiles(copies.stream().map(EmailAttachment::getFileId).toList(), username);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("The files copied for a draft of user {} that was not created could not be recorded as unused", username, e);
     }
   }
 

@@ -119,6 +119,8 @@ import org.exoplatform.emailConnector.model.EmailSender;
 import org.exoplatform.emailConnector.model.DraftMailbox;
 import org.exoplatform.emailConnector.model.EmailRecipient;
 import org.exoplatform.emailConnector.model.ForwardedAttachments;
+import org.exoplatform.emailConnector.model.KeptDraft;
+import org.exoplatform.emailConnector.model.KeptDraftFile;
 import org.exoplatform.emailConnector.model.MailFolder;
 import org.exoplatform.emailConnector.model.MailFolderView;
 import org.exoplatform.emailConnector.model.MailboxRights;
@@ -2082,6 +2084,40 @@ public class EmailBoxRestTest {
                                                                  .content("{\"to\":[{\"address\":\"bob@example.org\"}]}"))
            .andExpect(status().isConflict())
            .andExpect(status().reason("emailConnector.drafts.changedElsewhere"));
+  }
+
+  /**
+   * EXO-98726 -- a text is kept with its files under the caller's name, the answer naming
+   * the files left out; each refusal answers its status.
+   *
+   * @throws Exception if a request fails
+   */
+  @Test
+  void keepAsNewDraft() throws Exception {
+    String path = EMAIL_BOX_PATH + "/drafts/keep";
+    String body = "{\"draft\":{\"draftLocalId\":\"new\"},\"sourceDraftLocalId\":\"old\",\"files\":[{\"id\":7,\"name\":\"a.pdf\"}]}";
+    Email stored = new Email();
+    stored.setDraftLocalId("new");
+    List<KeptDraftFile> files = List.of(new KeptDraftFile(7L, null, "a.pdf", null));
+    when(emailBoxService.keepAsNewDraft(any(Email.class), eq("old"), eq(files), eq(SIMPLE_USER), eq(true)))
+                                                                                                          .thenReturn(new KeptDraft(stored,
+                                                                                                                                    List.of("a.pdf"), Map.of("7", 8L)));
+    mockMvc.perform(post(path + "?push=true").with(testSimpleUser()).contentType(MediaType.APPLICATION_JSON).content(body))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.draft.draftLocalId").value("new"))
+           .andExpect(jsonPath("$.notKept[0]").value("a.pdf"))
+           .andExpect(jsonPath("$.copies['7']").value(8));
+    mockMvc.perform(post(path).with(testSimpleUser()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+           .andExpect(status().isBadRequest());
+    Map<Exception, Integer> refusals = Map.of(new IllegalAccessException(), 403,
+                                              new IllegalArgumentException(EmailBoxService.MAILBOX_NOT_FOUND_CODE), 400,
+                                              new IllegalStateException("emailConnector.drafts.keep.fileNotStored"), 500);
+    for (Map.Entry<Exception, Integer> refusal : refusals.entrySet()) {
+      doThrow(refusal.getKey()).when(emailBoxService).keepAsNewDraft(any(), any(), any(), anyString(), eq(false));
+      mockMvc.perform(post(path).with(testSimpleUser()).contentType(MediaType.APPLICATION_JSON).content(body))
+             .andExpect(status().is(refusal.getValue()));
+    }
+    mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().is4xxClientError());
   }
 
   /**

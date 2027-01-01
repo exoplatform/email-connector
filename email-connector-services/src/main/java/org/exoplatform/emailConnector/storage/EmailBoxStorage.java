@@ -16,6 +16,7 @@
  */
 package org.exoplatform.emailConnector.storage;
 
+import java.io.File;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -167,6 +168,17 @@ public class EmailBoxStorage {
     EmailBoxEntity emailBoxEntity = toEntity(email);
     emailBoxEntity = emailBoxDao.save(emailBoxEntity);
     return fromEntity(emailBoxEntity, false, false, null, null, true, false);
+  }
+
+  /**
+   * Writes the row of a new message and nothing else: unlike {@link #createEmail}, it does
+   * not map it back, which asks the category service. For a caller holding a transaction.
+   *
+   * @param email the message
+   * @return the row
+   */
+  public EmailBoxEntity createRow(Email email) {
+    return emailBoxDao.save(toEntity(email));
   }
 
   public void markEmailAsNotRecent(Long mailRemoteId, String userId, String folder) {
@@ -863,7 +875,7 @@ public class EmailBoxStorage {
    * @param mimeType its content type
    * @return the stored file id, or null when the file service wrote nothing
    */
-  private Long saveAttachmentFileItem(byte[] bytes, String name, String mimeType) {
+  public Long saveAttachmentFileItem(byte[] bytes, String name, String mimeType) {
     try {
       FileItem fileItem = new FileItem(null,
                                        name,
@@ -2471,6 +2483,29 @@ public class EmailBoxStorage {
       LOG.warn("The upload backing a draft attachment could not be read", e);
       return null;
     }
+  }
+
+  /**
+   * The size of a file the browser uploaded, without reading it.
+   *
+   * @param uploadId the commons upload
+   * @return its size in bytes, 0 when the upload is gone
+   */
+  public long getUploadSize(String uploadId) {
+    UploadResource uploadResource = uploadService.getUploadResource(uploadId);
+    return uploadResource == null || uploadResource.getStoreLocation() == null ? 0
+                                                                               : new File(uploadResource.getStoreLocation()).length();
+  }
+
+  /**
+   * The bytes of a file the browser uploaded.
+   *
+   * @param uploadId the commons upload
+   * @return its content, or null when the upload is gone or cannot be read
+   */
+  public byte[] getUploadBytes(String uploadId) {
+    UploadResource uploadResource = uploadService.getUploadResource(uploadId);
+    return uploadResource == null || uploadResource.getStoreLocation() == null ? null : readUpload(uploadResource);
   }
 
   /**

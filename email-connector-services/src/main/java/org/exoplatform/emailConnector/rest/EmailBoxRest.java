@@ -63,6 +63,7 @@ import org.exoplatform.emailConnector.model.EmailSearchCriteria;
 import org.exoplatform.emailConnector.model.EmailSearchResultPage;
 import org.exoplatform.emailConnector.model.FavoriteRemoval;
 import org.exoplatform.emailConnector.model.ForwardedAttachments;
+import org.exoplatform.emailConnector.model.KeptDraft;
 import org.exoplatform.emailConnector.model.MailFolderList;
 import org.exoplatform.emailConnector.model.MailFolderView;
 import org.exoplatform.emailConnector.model.MailFolder;
@@ -75,6 +76,7 @@ import org.exoplatform.emailConnector.exception.SendModeMissingException;
 import org.exoplatform.emailConnector.exception.SendModeUnavailableException;
 import org.exoplatform.emailConnector.model.ScheduledEmail;
 import org.exoplatform.emailConnector.model.UndoableSend;
+import org.exoplatform.emailConnector.rest.model.KeptDraftRequest;
 import org.exoplatform.emailConnector.rest.model.ReadReceiptRequest;
 import org.exoplatform.emailConnector.rest.model.ScheduleRequest;
 import org.exoplatform.emailConnector.exception.ReadReceiptConflictException;
@@ -2073,6 +2075,49 @@ public class EmailBoxRest {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     } catch (IllegalArgumentException e) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+  }
+
+  /**
+   * Keeps a text as a new draft with its files, in one step (EXO-98726).
+   *
+   * @param request the caller's request, for the acting user
+   * @param keptDraftRequest the draft to create, the draft its text was written in, and
+   *          its files
+   * @param push whether to also upload the draft to the mail server's Drafts folder
+   * @return the draft as stored, the names of the files it does not have, and the ids of the
+   *         copies
+   */
+  @PostMapping("/drafts/keep")
+  @Secured("users")
+  @Operation(summary = "Keeps a text as a new draft with its files", method = "POST",
+             description = "Creates a draft from a text written in another one, with copies of its files, in one step: the draft appears with its text and every file that can be carried, or not at all. draft.draftLocalId is a UUID the client chooses: asked again with the same one, the draft already kept is answered as it stands. The uploads are not released: the client does it once it has the answer. files names files of the caller's own draft sourceDraftLocalId by id, or commons uploads by uploadId; the pictures the text points at are taken from sourceDraftLocalId too, and the text is pointed at their copies. A file named by id is looked up on the caller's own draft; an upload is taken by its id alone, as POST /drafts/{draftLocalId}/attachments takes it. A file not found, that cannot be read, or would take the draft over the size a mail may carry is left out and named in notKept; copies gives the id of each copy by the id of the file it is made from, or by its upload id. draft is otherwise read as a first save of POST /drafts.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+      @ApiResponse(responseCode = "400", description = "No draft, a local id that is not a UUID (emailConnector.drafts.keep.invalidLocalId), too many files (.tooManyFiles), or what a first save refuses (emailConnector.drafts.save.mailboxNotFound, emailConnector.sendMode.invalid, .noMailbox)"),
+      @ApiResponse(responseCode = "403", description = "Forbidden operation"),
+      @ApiResponse(responseCode = "500", description = "A copy, or the draft, could not be stored. Ask again under the same id"), })
+  public KeptDraft keepAsNewDraft(HttpServletRequest request,
+                                  @Parameter(description = "The draft to create and its files", required = true)
+                                  @RequestBody
+                                  KeptDraftRequest keptDraftRequest,
+                                  @Parameter(description = "When true, also upload the draft to the mail server's Drafts folder")
+                                  @RequestParam(value = "push", required = false, defaultValue = "false")
+                                  boolean push) {
+    if (keptDraftRequest.getDraft() == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+    try {
+      return emailBoxService.keepAsNewDraft(keptDraftRequest.getDraft(),
+                                            keptDraftRequest.getSourceDraftLocalId(),
+                                            keptDraftRequest.getFiles(),
+                                            request.getRemoteUser(),
+                                            push);
+    } catch (IllegalAccessException e) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+    } catch (IllegalStateException e) {
+      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
     }
   }
 
