@@ -249,6 +249,7 @@ import org.exoplatform.social.core.identity.model.Profile;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.services.connector.credentials.ConnectorCredentialsException;
 import org.exoplatform.emailConnector.storage.EmailBoxStorage;
+import org.exoplatform.emailConnector.storage.EmailKeptDraftStorage;
 import org.exoplatform.emailConnector.storage.EmailReadReceiptAnswerStorage;
 import org.exoplatform.emailConnector.storage.EmailScheduledSendStorage;
 import org.exoplatform.emailConnector.storage.EmailFolderStorage;
@@ -303,6 +304,9 @@ public class EmailBoxServiceTest {
 
   @MockitoBean
   private EmailBoxStorage         emailBoxStorage;
+
+  @MockitoBean
+  private EmailKeptDraftStorage   emailKeptDraftStorage;
 
   @MockitoBean
   private SettingService          settingService;

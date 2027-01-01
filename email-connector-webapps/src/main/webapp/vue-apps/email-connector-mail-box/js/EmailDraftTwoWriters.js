@@ -102,3 +102,46 @@ export function droppedSaveOutcome({ownText, untouched, asking, closed, closing}
   }
   return untouched ? DROPPED_SAVE.SHOW : DROPPED_SAVE.ASK;
 }
+
+/**
+ * A local id for a draft this page creates: a random UUID. Not crypto.randomUUID, which a
+ * browser only has over https.
+ *
+ * @returns {string} the id
+ */
+export function newDraftLocalId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = bytes[6] & 0x0f | 0x40;
+  bytes[8] = bytes[8] & 0x3f | 0x80;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+
+/**
+ * A body without the pictures stored on a draft: pointing at a file its own draft does not
+ * have, a picture reaches the recipient as a link they cannot open.
+ *
+ * @param {string} body - the body
+ * @returns {string} the body without them
+ */
+export function withoutDraftPictures(body) {
+  return withKeptPictures(body, {});
+}
+
+/**
+ * A body whose pictures point at their copies on the draft it is kept in. Those of that
+ * draft already are left alone; those that were not copied are taken off.
+ *
+ * @param {string} body - the body
+ * @param {object} kept - {draftLocalId, copies}: the draft, and the id of each copy by the
+ *          id of the file it was made from
+ * @returns {string} the body to show or store
+ */
+export function withKeptPictures(body, {draftLocalId, copies = {}}) {
+  const address = /\/email-box\/drafts\/([^/"']+)\/attachments\/(\d+)/g;
+  return (body || '').replace(/<img\b[^<>]*>/gi, image => {
+    const [, draft, id] = new RegExp(address.source).exec(image) || [];
+    return !id || draft === draftLocalId || copies[id] ? image : '';
+  }).replace(address, (whole, draft, id) => (draft === draftLocalId || !copies[id] ? whole
+    : `/email-box/drafts/${draftLocalId}/attachments/${copies[id]}`));
+}

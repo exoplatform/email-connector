@@ -369,8 +369,8 @@ export function draftMailboxLabel(mailbox, vm, sendMode) {
 
 /**
  * What to tell the user about a refused scheduled-send request: the server's message
- * code when the bundle translates it (every code the backend answers with has its key),
- * else the given fallback.
+ * code when the bundle translates it, else the given fallback. A mail that was sent has the
+ * message of one being sent, which says both.
  *
  * @param {Error} error the refusal, as refusal() builds it
  * @param {Object} vm the component, for $t and $te
@@ -378,7 +378,7 @@ export function draftMailboxLabel(mailbox, vm, sendMode) {
  * @returns {String} the message
  */
 export function scheduledErrorMessage(error, vm, fallbackKey) {
-  const code = error?.code;
+  const code = error?.code === 'emailConnector.scheduled.sent' ? 'emailConnector.scheduled.sending' : error?.code;
   if (code && typeof vm.$te === 'function' && vm.$te(code)) {
     return vm.$t(code);
   }

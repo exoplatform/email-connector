@@ -1602,6 +1602,35 @@ export function saveDraft(draft, push) {
 }
 
 /**
+ * Keeps a text as a new draft with its files, in one step (EXO-98726): the draft exists
+ * with its text and every file that could be carried, or not at all. Asked again under the
+ * same local id, the draft already kept is answered.
+ *
+ * @param {Object} draft the draft to create, its draftLocalId a UUID chosen here
+ * @param {string} sourceDraftLocalId the draft the text was written in, may be null
+ * @param {Array} files the files it showed: {id, name} of that draft, or {uploadId, name,
+ *          mimeType} just added
+ * @param {boolean} push whether to also upload it to the mail server
+ * @returns {Promise<Object>} {draft, notKept, copies}: the draft as stored, the names of the
+ *          files it does not have, and the id of each copy by the id of the file it is made
+ *          from or by its upload id
+ */
+export function keepAsNewDraft(draft, sourceDraftLocalId, files, push) {
+  return fetch(`/email-connector/rest/email-box/drafts/keep?push=${!!push}`, {
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    credentials: 'include',
+    method: 'POST',
+    body: JSON.stringify({
+      draft,
+      sourceDraftLocalId,
+      files: files.map(({id, uploadId, name, mimeType}) => ({id, uploadId, name, mimeType})),
+    })
+  }).then(resp => (resp?.ok ? resp.json() : refusal(resp, 'Error when keeping a text as a new draft')));
+}
+
+/**
  * The mailbox shared with the user that one of their drafts belongs to (EXO-90595), as
  * the server knows it: {delegationId, ownerFullName, ownerMailbox, shared}, or null for a
  * draft of the user's own mailbox.

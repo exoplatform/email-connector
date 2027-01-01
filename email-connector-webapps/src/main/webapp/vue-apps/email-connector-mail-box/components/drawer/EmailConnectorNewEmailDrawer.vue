@@ -428,6 +428,9 @@ import {
   draftFingerprint,
   DROPPED_SAVE,
   droppedSaveOutcome,
+  newDraftLocalId,
+  withKeptPictures,
+  withoutDraftPictures,
 } from '../../js/EmailDraftTwoWriters.js';
 
 const DEFAULT_EDITOR_MAX_HEIGHT = 300;
@@ -465,9 +468,6 @@ const KEEP_RETRIES_MS = [1000, 4000];
 /** The wait before trying again while the composer is open on another text. */
 const KEEP_AGAIN_MS = 30000;
 
-/** How long the copy of one file onto the draft of a kept text may take, in milliseconds. */
-const FILE_COPY_LIMIT_MS = 120000;
-
 /**
  * A fresh record for the draft one composer session is writing: nothing saved yet,
  * no save in flight, and an empty queue for the saves to come.
@@ -494,6 +494,24 @@ function newDraftSession() {
     // Every file of the draft, as chips, once it was found changed elsewhere: which of them
     // are pictures of the text depends on which text is on screen.
     files: null,
+    // Where the files of a text kept as this draft are by now: {draftLocalId, copies,
+    // ownMailbox}, for a text read off the screen before (showKeptDraft, sinceKept).
+    // ownMailbox: the server does not know its share as the user's, and it was kept in the
+    // user's own mailbox. A share that merely ended still takes the draft.
+    kept: null,
+    // The edits of a scheduled mail that could not be kept as a new draft are on screen:
+    // {alreadySent, refusal, draftLocalId, newLocalId, asked}: whether that mail went out
+    // without them, why it could not take them, the draft their pictures are on, the id they
+    // were asked under, and what was asked (keptText). Their first save asks again, files
+    // included, under that id while nothing changed: an answer may have been lost (writeDraft).
+    keepAs: null,
+    // The files on screen when the composer was left (flushDraft), null before.
+    filesLeft: null,
+    // The names of the files that could not follow the text into its draft since the last
+    // click on Send: the mail does not go without them unless asked again.
+    keptWithout: [],
+    // The uploads the draft took with its text: a send asked before that names them still.
+    taken: [],
     // The text on screen is stored nowhere, however untouched it looks (keepAsNewDraft).
     unsaved: false,
     // A send or a schedule of it is under way: it finishes on this session, whatever the
@@ -2195,6 +2213,7 @@ export default {
         return;
       }
       session.closed = true;
+      session.filesLeft = this.attachments;
       if (this.scheduledEdit) {
         // Closing an edit of a scheduled mail leaves it as it was: nothing is saved.
         return;
@@ -2246,7 +2265,7 @@ export default {
         subject: this.email.subject,
         // With its empty lines made visible (keepEmptyLines): the row is what a resumed
         // draft, a scheduled send and the Sent copy are built from.
-        body: keepEmptyLines(this.email.content.body),
+        body: keepEmptyLines(this.shownBody()),
         // Names as well as addresses, unlike the send payload. A draft is read back
         // into these very fields when it is resumed, so what is not stored is what the
         // user sees disappear from a chip they typed. The send API has no use for them
@@ -2268,9 +2287,13 @@ export default {
         sendMode: this.draftSendMode(),
         hasContent: this.hasContent,
         signature: this.composeSignature(),
-        // Where the files of this text are, for a text kept as a draft of its own.
-        draftLocalId: this.draftSession.localId,
-        files: this.attachments.filter(attachment => attachment.id && !attachment.uploading),
+        // For a text kept as a draft of its own: where its files are, which ones, and the id
+        // that draft is created under, so that asking twice keeps it once. The files of a
+        // scheduled mail stay with it: only those added on screen follow its edits.
+        draftLocalId: this.scheduledEdit?.draftLocalId || this.draftSession.localId,
+        files: this.attachments.filter(attachment => !this.scheduledEdit || !attachment.stored)
+          .map(chip => ({...this.fileOfChip(chip), chip})),
+        newLocalId: newDraftLocalId(),
       };
     },
     /**
@@ -2666,8 +2689,7 @@ export default {
         }
         if (closing && (session.unsaved || (session.maybeSent && !session.localId))) {
           // Stored nowhere at all: given back rather than let go.
-          this.sayTextKept(false);
-          this.recoverText(session, snapshot);
+          this.recoverText(session, {...snapshot, ...session.keepAs});
           return;
         }
         // Let the next change try again rather than pretending this one landed: a value no
@@ -2695,25 +2717,39 @@ export default {
      * @returns {Promise<void>} resolved once the answer is taken in
      */
     async writeDraft(session, snapshot, push, closing, again) {
-      const payload = this.draftPayload(snapshot, session.localId, session.revision + 1);
+      if (session.keepAs && !session.localId) {
+        const asked = this.keptText(snapshot);
+        session.keepAs = {...session.keepAs, asked, newLocalId: asked === session.keepAs.asked ? session.keepAs.newLocalId : snapshot.newLocalId};
+        const text = {...snapshot, ...session.keepAs};
+        if (!this.isLeft(session)) {
+          // Still going up: it stays a chip, and joins the draft by itself once there.
+          text.files = text.files.filter(file => !file.uploading);
+        }
+        const kept = await this.storeAsNewDraft(text);
+        await this.showKeptDraft(session, text, kept);
+        this.sayTextKept(kept.notKept, kept.sentWithout, text.refusal);
+        return;
+      }
+      const text = this.sinceKept(session, snapshot);
+      const payload = this.draftPayload(text, session.localId, session.revision + 1);
       // Captured before the request: the answer is judged against what this session
       // believed a moment ago, and the assignment below is what replaces it.
       const previousState = session.state;
       session.sent.push(draftFingerprint(payload));
       const saved = await this.$emailConnectorMailBoxService.saveDraft(payload, push);
-      if (!saved && closing && session.localId && snapshot.signature !== session.readSignature) {
+      if (!saved && closing && session.localId && text.signature !== session.readSignature) {
         // Deleted or sent elsewhere, and closed on words stored nowhere (EXO-98514). An
         // untouched text is not brought back. Kept: nothing of it is left to store.
-        this.keepAsNewDraft(session, snapshot);
+        this.keepAsNewDraft(session, text);
         session.left = null;
       }
       if (!saved?.changedElsewhere) {
-        this.applySavedDraft(session, saved, snapshot, previousState, push, push && !closing);
+        this.applySavedDraft(session, saved, text, previousState, push, push && !closing);
         return;
       }
-      const retry = this.onDroppedSave(session, snapshot, saved, closing);
+      const retry = this.onDroppedSave(session, text, saved, closing);
       if (retry && !again) {
-        await this.writeDraft(session, snapshot, push, closing, true);
+        await this.writeDraft(session, text, push, closing, true);
       }
     },
     /**
@@ -2848,7 +2884,7 @@ export default {
       session.sent = [];
       if (!closed) {
         session.files = this.storedFiles(stored);
-        this.showFilesOf(this.email.content.body);
+        this.showFilesOf(this.shownBody());
       }
       if (outcome === DROPPED_SAVE.ADOPT) {
         // A text that is stored already is not written again for nothing.
@@ -2975,7 +3011,7 @@ export default {
         cc: this.cc,
         bcc: this.bcc,
         subject: this.email.subject,
-        body: this.email.content.body,
+        body: this.shownBody(),
         readReceiptRequested: this.readReceiptRequested,
         sendMode: this.sendMode,
         snapshot: this.snapshotDraft(),
@@ -3070,44 +3106,72 @@ export default {
         return true;
       }
       try {
-        const whole = await this.storeAsNewDraft(snapshot);
-        this.sayTextKept(true);
-        return whole;
+        const {notKept, sentWithout} = await this.storeAsNewDraft(snapshot);
+        this.sayTextKept(notKept, sentWithout, snapshot.refusal);
+        return !notKept.length;
       } catch (e) {
-        if (!again) {
-          this.sayTextKept(false);
-        }
-        this.recoverText(session, snapshot);
+        this.recoverText(session, snapshot, again);
         return false;
       }
     },
     /**
-     * Says whether a text of the user's was stored as a draft of its own.
+     * Says that a text of the user's was stored as a draft of its own, and the files it does
+     * not have, in one message: a second one would take the place of the first.
      *
-     * @param {boolean} kept - whether it was
+     * @param {Array} notKept - the names of those files, may be empty
+     * @param {boolean} sentWithout - whether they were added to a scheduled mail that went out
+     *          without them: said with the files, or the user could send it twice
+     * @param {string} refusal - why that mail could not take the text, when it is being sent
+     *          or may have been: said first, for the same reason
      * @returns {void}
      */
-    sayTextKept(kept) {
-      document.dispatchEvent(new CustomEvent('alert-message', {detail: {
-        alertType: kept ? 'info' : 'error',
-        alertMessage: this.$t(kept ? 'emailConnector.mailBox.newEmail.drawer.draft.changed.keptAsNew'
-          : 'emailConnector.mailBox.newEmail.drawer.draft.changed.notKept'),
-      }}));
-      if (kept) {
+    sayTextKept(notKept, sentWithout = false, refusal = '') {
+      if (sentWithout) {
+        const scheduled = 'emailConnector.mailBox.newEmail.drawer.scheduled';
+        this.sayOfText(`${scheduled}.sentWithoutFile`, 'warning', notKept, this.$t(`${scheduled}.alreadySent`));
         this.$root.$emit('refresh-email-box');
+        return;
       }
+      const key = 'emailConnector.mailBox.newEmail.drawer.draft.changed';
+      this.sayOfText(notKept.length ? `${key}.keptWithoutFiles` : `${key}.keptAsNew`, notKept.length || refusal ? 'warning' : 'info', notKept, refusal);
+      this.$root.$emit('refresh-email-box');
     },
     /**
-     * Gives back a text that could not be stored: in the composer when nothing is open in
-     * it, else by trying again later. Put back, it is a new mail: the files stay with the
-     * draft they are on, and are named to the user.
+     * Says what became of a text of the user's. To the page, not to the composer, which may
+     * be closed by then.
+     *
+     * @param {string} key - the message
+     * @param {string} alertType - its type
+     * @param {Array} names - the files it names, each said once
+     * @param {string} before - what is said before it, in the same message: closed by a full
+     *          stop when it has none
+     * @returns {void}
+     */
+    sayOfText(key, alertType, names = [], before = '') {
+      document.dispatchEvent(new CustomEvent('alert-message', {detail: {
+        alertType,
+        alertMessage: [before.replace(/[^.!?]$/, '$&.'), this.$t(key, {0: [...new Set(names)].join(', ')})].filter(Boolean).join(' '),
+      }}));
+    },
+    /**
+     * Gives back a text that could not be stored, and says so: in the composer when nothing
+     * is open in it, else by trying again later. Put back, it is a new mail: the files stay
+     * with the draft they are on, and are named to the user.
      *
      * @param {object} session - the draft session it was written in
      * @param {object} snapshot - the composed state
+     * @param {boolean} again - whether the failure was said already
      * @returns {void}
      */
-    recoverText(session, snapshot) {
-      if (this.newEmailDrawer || this.opening) {
+    recoverText(session, snapshot, again) {
+      const busy = this.newEmailDrawer || this.opening;
+      const names = busy ? [] : this.namesOfFiles(snapshot);
+      if (names.length) {
+        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.reopenedWithoutFiles', 'error', names, snapshot.refusal);
+      } else if (!again) {
+        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error', [], snapshot.refusal);
+      }
+      if (busy) {
         setTimeout(() => this.keepAsNewDraft(session, snapshot, true), KEEP_AGAIN_MS);
         return;
       }
@@ -3116,7 +3180,7 @@ export default {
         cc: snapshot.cc,
         bcc: snapshot.bcc,
         subject: snapshot.subject,
-        content: {body: this.withoutPictures(snapshot.body)},
+        content: {body: withoutDraftPictures(snapshot.body)},
         readReceiptRequested: snapshot.readReceiptRequested,
         inReplyTo: snapshot.parentMessageId,
         sendDelegationId: snapshot.mailboxDelegationId,
@@ -3124,159 +3188,74 @@ export default {
       });
       this.draftSession.unsaved = true;
       this.draftSession.maybeSent = session.maybeSent;
-      this.sayFilesNotKept(this.filesOfText(snapshot).map(file => file.name));
     },
     /**
-     * Creates the draft of a text kept aside: the text first, so that it is safe, then the
-     * files it had, each copied from the draft it was written in, its pictures put back
-     * pointing at their copies. A mailbox no longer shared with the user cannot take the
-     * draft, which is then their own. Not behind the saves of the draft it comes from: none
-     * of them waits for a file.
+     * Creates the draft of a text kept aside, with its files, in one request: the server
+     * copies them and points the pictures at their copies. Tried again after a wait when it
+     * fails, under the same id: a request whose answer was lost is not made twice. When the
+     * server does not know the share as the user's, the draft is in their own mailbox; a
+     * share that merely ended still takes it.
      *
      * @param {object} snapshot - the composed state to store
-     * @returns {Promise<boolean>} whether every file followed, rejected when the text is not
-     *          stored
+     * @returns {Promise<object>} {draft, notKept, sentWithout, copies}: the draft as stored,
+     *          the names of the files it does not have, whether a mail already sent does not
+     *          have them either -- a picture of its text it has --, and the id of each copy by the id of the file it
+     *          is made from or by its upload id; rejected when the text is not stored after the last try
      */
     async storeAsNewDraft(snapshot) {
-      const files = this.filesOfText(snapshot);
-      const payload = this.draftPayload(snapshot, null, 1);
-      payload.content = {body: this.withoutPictures(snapshot.body)};
-      const kept = await this.saveKeptText(payload, !files.length);
-      if (!files.length) {
-        return true;
-      }
-      const copy = {draftLocalId: kept.draftLocalId, revision: kept.draftRevision, body: snapshot.body, missing: []};
-      await files.reduce((before, file) => before.then(() => this.copyFileOfText(snapshot.draftLocalId, file, copy)), Promise.resolve());
-      try {
-        await this.saveKeptText({
-          ...payload,
-          draftLocalId: copy.draftLocalId,
-          draftRevision: copy.revision + 1,
-          mailHeaderId: null,
-          sendDelegationId: null,
-          content: {body: copy.body},
-        }, true);
-      } catch (e) {
-        // The text is stored, without its pictures.
-        copy.missing.push(...files.filter(file => file.picture).map(file => file.name));
-      }
-      this.sayFilesNotKept(copy.missing);
-      return !copy.missing.length;
+      const draft = {...this.draftPayload(snapshot, null, 1), draftLocalId: snapshot.newLocalId};
+      // A file that was going up when the text was put aside may be on its draft by now.
+      const all = snapshot.files.map(file => (file.uploading && file.chip ? this.fileOfChip(file.chip) : file));
+      const files = all.filter(file => !file.uploading);
+      const uploading = all.filter(file => file.uploading).map(file => file.name);
+      const ask = async attempt => {
+        try {
+          return await this.$emailConnectorMailBoxService.keepAsNewDraft(draft, snapshot.draftLocalId, files, true);
+        } catch (error) {
+          if (error?.code === 'emailConnector.drafts.save.mailboxNotFound' && draft.sendDelegationId) {
+            draft.sendDelegationId = null;
+            draft.sendMode = null;
+            return ask(attempt);
+          }
+          if (attempt >= KEEP_RETRIES_MS.length) {
+            throw error;
+          }
+          await new Promise(resolve => setTimeout(resolve, KEEP_RETRIES_MS[attempt]));
+          return ask(attempt + 1);
+        }
+      };
+      const kept = await ask(0);
+      // Only now: asked again after a lost answer, they had to be there still.
+      files.filter(file => file.uploadId).forEach(file => {
+        Promise.resolve(this.$uploadService.deleteUpload(file.uploadId)).catch(() => null);
+      });
+      const copies = kept.copies || {};
+      const notKept = [...(kept.notKept || []), ...uploading];
+      const added = files.filter(file => !copies[file.id || file.uploadId]).length + uploading.length;
+      return {draft: kept.draft, notKept, sentWithout: !!snapshot.alreadySent && !!notKept.length && notKept.length <= added, copies};
     },
     /**
-     * The files a composed state had on its draft: its chips, and the pictures of its text.
+     * What a file on screen is asked for by, as it is now. One added from Documents has the
+     * id of its document until it is stored.
+     *
+     * @param {object} chip - the file on screen
+     * @returns {object} {id, uploadId, name, mimeType, uploading}
+     */
+    fileOfChip({id, uploadId, name, mimeType, uploading, stored}) {
+      return {id: stored ? id : null, uploadId, name, mimeType, uploading};
+    },
+    /**
+     * The names of the files a composed state had: its chips, and the pictures of its text.
      *
      * @param {object} snapshot - the composed state
-     * @returns {Array} {id, name, mimeType, picture}
+     * @returns {Array} the names
      */
-    filesOfText(snapshot) {
+    namesOfFiles(snapshot) {
       const pictures = this.inlinedAttachmentIds(snapshot.body);
       return [
-        ...(snapshot.files || []).filter(file => !pictures.has(file.id)),
-        ...[...pictures].map(id => ({id, name: 'image', picture: true})),
+        ...snapshot.files.filter(file => !pictures.has(file.id)).map(file => file.name),
+        ...[...pictures].map(() => 'image'),
       ];
-    },
-    /**
-     * A body without the pictures stored on a draft: pointing at a file its own draft does
-     * not have, a picture reaches the recipient as a link they cannot open.
-     *
-     * @param {string} body - the body
-     * @param {number} id - the one picture to take off, all of them when not given
-     * @returns {string} the body without them
-     */
-    withoutPictures(body, id) {
-      return (body || '').replace(new RegExp(`<img\\b[^>]*/email-box/drafts/[^>"']+/attachments/${id || '\\d+'}(?!\\d)[^>]*>`, 'g'), '');
-    },
-    /**
-     * Names the files a kept text left on the draft it comes from.
-     *
-     * @param {Array} names - their names, may be empty
-     * @returns {void}
-     */
-    sayFilesNotKept(names) {
-      if (names.length) {
-        this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed.filesNotKept', {
-          0: [...new Set(names)].join(', '),
-        }), 'warning');
-      }
-    },
-    /**
-     * One save of a text kept aside, tried again after a wait when it fails.
-     *
-     * @param {object} payload - the save request
-     * @param {boolean} push - whether to also upload the draft to the mail server
-     * @param {number} attempt - how many tries were made already
-     * @returns {Promise<object>} the draft as stored, rejected after the last try
-     */
-    async saveKeptText(payload, push, attempt = 0) {
-      try {
-        const saved = await this.$emailConnectorMailBoxService.saveDraft(payload, push);
-        if (saved && !saved.changedElsewhere) {
-          return saved;
-        }
-        if (saved) {
-          // A file whose copy was given up on arrived since.
-          payload.draftRevision = saved.draftRevision + 1;
-        }
-        throw new Error('The draft was not stored');
-      } catch (error) {
-        if (error?.code === 'emailConnector.drafts.save.mailboxNotFound' && payload.sendDelegationId) {
-          payload.sendDelegationId = null;
-          payload.sendMode = null;
-          return this.saveKeptText(payload, push, attempt);
-        }
-        if (attempt >= KEEP_RETRIES_MS.length) {
-          throw error;
-        }
-        await new Promise(resolve => setTimeout(resolve, KEEP_RETRIES_MS[attempt]));
-        return this.saveKeptText(payload, push, attempt + 1);
-      }
-    },
-    /**
-     * Copies one file of a draft onto the draft its text is kept in, and points the text
-     * at the copy when it is one of its pictures.
-     *
-     * @param {string} draftLocalId - the draft that has the file
-     * @param {object} file - {id, name, mimeType}
-     * @param {object} copy - the new draft: {draftLocalId, revision, body, missing}, moved
-     *          forward, the file named in missing when it could not be copied in time
-     * @returns {Promise<void>} resolved once copied, or given up
-     */
-    async copyFileOfText(draftLocalId, file, copy) {
-      const service = this.$emailConnectorMailBoxService;
-      const abort = new AbortController();
-      let timer;
-      const limit = new Promise((resolve, reject) => {
-        timer = setTimeout(() => {
-          abort.abort();
-          reject(new Error('The copy takes too long'));
-        }, FILE_COPY_LIMIT_MS);
-      });
-      const read = async () => {
-        const response = await fetch(service.getDraftAttachmentUrl(draftLocalId, file.id), {credentials: 'include', signal: abort.signal});
-        if (!response.ok) {
-          throw new Error('The file could not be read');
-        }
-        const blob = await response.blob();
-        const mimeType = file.mimeType || blob.type;
-        const uploadId = await this.$uploadService.upload(new File([blob], file.name, {type: mimeType}), this.$uploadService.generateRandomId(), abort.signal);
-        if (abort.signal.aborted) {
-          return null;
-        }
-        return service.addDraftAttachment(copy.draftLocalId, {uploadId, name: file.name, mimeType, size: blob.size});
-      };
-      try {
-        const draft = await Promise.race([read(), limit]);
-        const stored = draft.content.attachments[draft.content.attachments.length - 1];
-        copy.revision = draft.draftRevision;
-        copy.body = copy.body.replace(new RegExp(`/email-box/drafts/[^/"']+/attachments/${file.id}(?!\\d)`, 'g'),
-          `/email-box/drafts/${encodeURIComponent(copy.draftLocalId)}/attachments/${stored.id}`);
-      } catch (e) {
-        copy.missing.push(file.name);
-        copy.body = this.withoutPictures(copy.body, file.id);
-      } finally {
-        clearTimeout(timer);
-      }
     },
     /**
      * Refuses a send or a schedule whose draft was given another text, or put to the user's
@@ -3307,6 +3286,7 @@ export default {
       const snapshot = this.snapshotDraft();
       session.sending = true;
       session.gone = false;
+      session.keptWithout = [];
       session.askedSignature = snapshot.signature;
       this.cancelDraftTimers();
       return {session, generation: session.generation, snapshot, mail};
@@ -3331,24 +3311,42 @@ export default {
       }
       await session.queue;
       this.requireTextAsked(session, generation);
+      if (session.keepAs && !session.localId) {
+        // It may be a draft already, an answer having been lost: sent apart from it, the mail
+        // would leave it in Drafts.
+        throw new Error('The text is not stored');
+      }
+      if (session.keptWithout.length) {
+        throw Object.assign(new Error('A file is missing'), {code: TEXT_NOT_KEPT, notKept: session.keptWithout});
+      }
       const conflict = session.conflict;
       if (conflict) {
         // Off the session while it is stored, so that leaving does not store it twice.
         session.conflict = null;
         if (conflict.other.snapshot?.hasContent) {
+          let notKept;
           try {
-            await this.storeAsNewDraft(conflict.other.snapshot);
+            notKept = (await this.storeAsNewDraft(conflict.other.snapshot)).notKept;
+            this.sayTextKept(notKept);
           } catch (e) {
             session.conflict = session.conflict || conflict;
-            this.sayTextKept(false);
+            this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error');
             throw Object.assign(new Error('The text aside is not stored'), {code: TEXT_NOT_KEPT});
           }
-          this.sayTextKept(true);
+          if (notKept.length) {
+            // The text is kept: asked again, the mail goes.
+            throw Object.assign(new Error('A file is missing'), {code: TEXT_NOT_KEPT, notKept});
+          }
           this.requireTextAsked(session, generation);
         }
       }
       const ask = () => {
         const next = {...mail, draftRevision: session.revision + 1};
+        if (session.kept?.draftLocalId === session.localId) {
+          // Asked before its text was kept as this draft, which has the files by now.
+          next.content = {...mail.content, body: this.withPicturesMoved(session, mail.content?.body)};
+          next.attachments = (mail.attachments || []).filter(attachment => !session.taken.includes(attachment.uploadId));
+        }
         session.sent.push(draftFingerprint(next));
         return request(next);
       };
@@ -3399,13 +3397,14 @@ export default {
     /**
      * A mail that did not go. The composer is given back to the user when it is still on
      * it; left meanwhile, what it held is stored as leaving it would have, and the user is
-     * told the mail did not go.
+     * told the mail did not go, with the files missing on the text kept first, if any.
      *
      * @param {object} session - the draft session it was asked in
      * @param {string} message - the message to tell it with
+     * @param {object} error - why it did not go
      * @returns {boolean} true when the composer was left, and everything said
      */
-    onNotSent(session, message) {
+    onNotSent(session, message, error) {
       session.sending = false;
       if (session === this.draftSession) {
         this.loading = false;
@@ -3420,7 +3419,11 @@ export default {
       if (left) {
         this.storeLeftText(session, left);
       }
-      this.$root.$emit('alert-message', this.$t(message), 'error');
+      if (error?.notKept?.length) {
+        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.keptWithoutFiles', 'error', error.notKept, this.$t(message));
+      } else {
+        this.$root.$emit('alert-message', this.$t(message), 'error');
+      }
       return true;
     },
     /**
@@ -3434,7 +3437,7 @@ export default {
      */
     onDraftChangedRefusal(error) {
       if (error?.code === TEXT_NOT_KEPT) {
-        // Said already; nothing went out, and both texts are still here.
+        // Said already; nothing went out, and no text is lost.
         return true;
       }
       if (error?.code !== DRAFT_CHANGED_ELSEWHERE) {
@@ -3523,7 +3526,7 @@ export default {
     composeSignature() {
       return JSON.stringify([
         this.email.subject || '',
-        this.email.content.body || '',
+        this.shownBody() || '',
         this.toAddresses(this.to),
         this.toAddresses(this.cc),
         this.toAddresses(this.bcc),
@@ -3745,7 +3748,7 @@ export default {
       // exists because sending a draft is not "send, then tidy up from the client":
       // the save, the send and the two removals have to happen in one order, on the
       // server, where a failure between them can be reasoned about.
-      const send = session.localId || session.pending || session.conflict || session.gone
+      const send = session.localId || session.pending || session.conflict || session.gone || session.keepAs
         ? this.sendTextAsked(asked, mail => {
           return session.localId
             ? this.$emailConnectorMailBoxService.sendDraft(session.localId, mail, delegationId, null)
@@ -3773,7 +3776,7 @@ export default {
         // The row and its server copy are already gone.
         this.closeSent(asked);
       }).catch(error => {
-        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error') || this.onDraftChangedRefusal(error)) {
+        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error', error) || this.onDraftChangedRefusal(error)) {
           return;
         }
         // The owner's mail server refused the mail in their name (EXO-90583): nothing went
@@ -3871,7 +3874,7 @@ export default {
           this.transmit(asked);
           return;
         }
-        if (!this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error')
+        if (!this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error', error)
             && !this.onDraftChangedRefusal(error) && !this.onScheduleIdentityRefused(error)) {
           this.$root.$emit('alert-message', this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
             'emailConnector.mailBox.newEmail.drawer.send.error'), 'error');
@@ -4032,7 +4035,7 @@ export default {
         this.$root.$emit('scheduled-emails-changed');
         this.$root.$emit('refresh-email-box');
       } catch (error) {
-        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.schedule.error')) {
+        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.schedule.error', error)) {
           return;
         }
         this.scheduleMode = this.scheduleMode && error?.code !== DRAFT_CHANGED_ELSEWHERE;
@@ -4194,8 +4197,8 @@ export default {
      * What the user asks of the scheduled mail on screen, taken at the click: the answer is
      * for that mail, whatever the composer shows by the time it comes (EXO-98514).
      *
-     * @returns {object} {session, snapshot, uploads}: the snapshot of the edits, null when
-     *          there is none, and the names of the files added
+     * @returns {object} {session, snapshot}: the snapshot of the edits, null when there is
+     *          none
      */
     askScheduledEdit() {
       this.loading = true;
@@ -4203,7 +4206,6 @@ export default {
       return {
         session: this.draftSession,
         snapshot: this.scheduledChanged ? this.snapshotDraft() : null,
-        uploads: this.attachments.filter(attachment => attachment.uploadId).map(attachment => attachment.name),
       };
     },
     /**
@@ -4325,6 +4327,11 @@ export default {
      */
     async onScheduledEditRefused(error, asked) {
       const changed = error?.code === DRAFT_CHANGED_ELSEWHERE;
+      const alreadySent = !changed && error?.status === 409;
+      // Only when the server says so: a mail being sent may still fail.
+      const surelySent = alreadySent && error.code === 'emailConnector.scheduled.sent';
+      const refusal = alreadySent ? this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
+        'emailConnector.mailBox.newEmail.drawer.scheduled.updateError') : '';
       const lost = changed || error?.status === 409 || error?.status === 404;
       const sayReason = () => this.$root.$emit('alert-message', changed ? this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed')
         : this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
@@ -4332,8 +4339,7 @@ export default {
       if (this.isLeft(asked.session)) {
         sayReason();
         if (asked.snapshot) {
-          await this.keepAsNewDraft(asked.session, asked.snapshot);
-          this.sayFilesNotKept(asked.uploads);
+          await this.keepAsNewDraft(asked.session, {...asked.snapshot, alreadySent: surelySent, refusal});
         }
       } else if (this.onScheduleIdentityRefused(error)) {
         return;
@@ -4343,12 +4349,16 @@ export default {
         this.finishScheduledEdit(asked);
         return;
       } else if (lost) {
-        const kept = await this.keepEditsAsNewDraft();
-        if (changed || !kept) {
-          sayReason();
-          this.sayTextKept(kept);
+        const kept = await this.keepEditsAsNewDraft(surelySent, refusal);
+        if (!kept) {
+          if (!refusal) {
+            sayReason();
+          }
+          this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error', [], refusal);
+        } else if (changed || kept.notKept.length || (alreadySent && !surelySent)) {
+          this.sayTextKept(kept.notKept, kept.sentWithout, refusal);
         } else {
-          this.$root.$emit('alert-message', this.$t(error.status === 409
+          this.$root.$emit('alert-message', this.$t(surelySent
             ? 'emailConnector.mailBox.newEmail.drawer.scheduled.alreadySent'
             : 'emailConnector.mailBox.newEmail.drawer.scheduled.gone'), 'warning');
         }
@@ -4366,33 +4376,196 @@ export default {
     /**
      * Keeps what is on screen as a new draft, when the scheduled mail it was an edit of
      * can no longer take it: the text and recipients, and the files added on screen. The
-     * scheduled mail's own files are its, and stay with it.
+     * scheduled mail's own files are its, and stay with it. The composer is then on that
+     * draft; a save asked meanwhile waits for it.
      *
-     * @returns {Promise<Boolean>} true once the new draft is stored, false when given up
+     * @param {boolean} alreadySent - whether that mail went out without these edits
+     * @param {string} refusal - why it could not take them, when it is being sent or may have been
+     * @returns {Promise<object>} {draft, notKept, sentWithout} once the new draft is stored
+     *          (storeAsNewDraft), null when given up
      */
-    async keepEditsAsNewDraft() {
-      const uploads = this.attachments.filter(attachment => attachment.uploadId);
+    async keepEditsAsNewDraft(alreadySent, refusal) {
+      const snapshot = {...this.snapshotDraft(), alreadySent, refusal};
+      // Still going up: it stays a chip, and joins the draft by itself once there.
+      snapshot.files = snapshot.files.filter(file => !file.uploading);
       this.scheduleMode = false;
       this.scheduledEdit = null;
       this.resetDraftTracking();
-      this.attachments = uploads;
+      this.attachments = this.attachments.filter(attachment => !attachment.stored);
       this.title = this.$t('emailConnector.mailBox.newEmail.drawer.draft.title');
       const session = this.draftSession;
-      await this.forceDraft(session);
-      if (!session.localId || session !== this.draftSession) {
-        return !!session.localId;
+      session.unsaved = true;
+      session.keepAs = {alreadySent, refusal, draftLocalId: snapshot.draftLocalId, newLocalId: snapshot.newLocalId, asked: this.keptText(snapshot)};
+      session.pending++;
+      this.loading = true;
+      try {
+        const kept = await this.enqueue(session, () => this.storeAsNewDraft(snapshot)
+          .then(async stored => {
+            await this.showKeptDraft(session, snapshot, stored);
+            return stored;
+          }));
+        return kept;
+      } catch (e) {
+        if (session === this.draftSession) {
+          // The next change, or the close, asks again with the files (keepAs).
+          this.savedSignature = '';
+        }
+        return null;
+      } finally {
+        session.pending--;
+        if (session === this.draftSession) {
+          this.loading = false;
+        }
       }
-      await Promise.all(uploads.map(upload => this.persistAttachment(upload)
-        .then(stored => {
-          if (stored) {
-            upload.id = stored.id;
-            upload.uploadId = null;
-            upload.stored = true;
-          }
-        })
-        // The file stays a chip of this session; the send carries it as an upload.
-        .catch(() => null)));
-      return true;
+    },
+    /**
+     * Puts a composer on the draft its text was kept in: the files as that draft has them,
+     * and the pictures pointing at their copies. Words typed meanwhile are left as they are,
+     * and saved next; a file taken off meanwhile is taken off the draft.
+     *
+     * @param {object} session - the draft session of that text
+     * @param {object} snapshot - the composed state that was kept
+     * @param {object} kept - {draft, notKept, copies} (storeAsNewDraft)
+     * @returns {Promise<void>} resolved once done
+     */
+    async showKeptDraft(session, snapshot, {draft, notKept, copies}) {
+      // Compared before the pictures move, as both were read.
+      const typed = this.isLeft(session) || this.composeSignature() !== snapshot.signature;
+      session.localId = draft.draftLocalId;
+      session.kept = {draftLocalId: draft.draftLocalId, copies, ownMailbox: !!snapshot.mailboxDelegationId && !draft.sendDelegationId};
+      const kept = this.sinceKept(session, snapshot);
+      // As it was created, whatever the answer says: written by somebody else since, its next
+      // save is refused and their text shown (onDroppedSave).
+      session.revision = 1;
+      session.known = draftFingerprint(this.draftPayload(kept, null, 1));
+      session.state = draft.draftState;
+      session.unsaved = false;
+      session.keepAs = null;
+      session.keptWithout = notKept;
+      session.taken = snapshot.files.map(file => file.uploadId).filter(uploadId => copies[uploadId]);
+      const files = this.isLeft(session) ? session.filesLeft : this.attachments;
+      const shown = new Set((files || []).map(attachment => attachment.uploadId));
+      const removed = files ? session.taken.filter(uploadId => !shown.has(uploadId)).map(uploadId => copies[uploadId]) : [];
+      if (!this.isLeft(session)) {
+        if (session.kept.ownMailbox) {
+          this.seedDraftMailbox(draft);
+        }
+        this.showKeptText(session, kept, {draft, removed, typed});
+      }
+      // One after the other: each moves the draft's revision.
+      await removed.reduce((before, id) => before.then(() => this.takeOffKeptDraft(session, draft, id)), Promise.resolve());
+    },
+    /**
+     * Takes off the kept draft a file its user removed while it was being kept. Refused, the
+     * file is on the draft still, and shown again.
+     *
+     * @param {object} session - the draft session
+     * @param {object} draft - the draft as it was kept
+     * @param {number} id - the id of the file on that draft
+     * @returns {Promise<void>} resolved once done
+     */
+    async takeOffKeptDraft(session, draft, id) {
+      try {
+        this.applyDraftRevision(session, await this.$emailConnectorMailBoxService.removeDraftAttachment(session.localId, id));
+      } catch (e) {
+        this.$root.$emit('alert-message', this.$t('emailConnector.mailBox.newEmail.drawer.attach.error'), 'error');
+        if (!this.isLeft(session)) {
+          this.attachments = [...this.attachments, ...this.storedAttachmentChips(draft).filter(chip => chip.id === id)];
+        }
+      }
+    },
+    /**
+     * The part of showKeptDraft the user sees: the pictures, the files and what counts as
+     * saved.
+     *
+     * @param {object} session - the draft session on screen
+     * @param {object} kept - the composed state that was kept, as it is by now (sinceKept)
+     * @param {object} shown - {draft, removed, typed}: the draft, the ids of its files taken
+     *          off the screen meanwhile, and whether the text was changed meanwhile
+     * @returns {void}
+     */
+    showKeptText(session, kept, {draft, removed, typed}) {
+      const sent = new Set(kept.files.map(file => file.keptUploadId || file.uploadId));
+      if (this.inlinedAttachmentIds(this.email.content.body).size) {
+        this.email.content.body = this.withPicturesMoved(session, this.email.content.body);
+      }
+      if (session.askedSignature) {
+        // The same words as at the click on Send, their pictures moved (isTypedSinceAsked).
+        session.askedSignature = this.sinceKept(session, {files: [], signature: session.askedSignature}).signature;
+      }
+      this.attachments = [
+        // By the text on screen: a copied picture it does not show is a file the user sees.
+        ...this.storedAttachmentChips({content: {body: this.email.content.body, attachments: draft.content?.attachments}})
+          .filter(chip => !removed.includes(chip.id)),
+        ...this.attachments.filter(attachment => attachment.uploading || !sent.has(attachment.uploadId)),
+      ];
+      // Words typed since are the user's, and stored nowhere: not what was read.
+      session.readSignature = typed ? kept.signature : this.composeSignature();
+      this.savedSignature = typed ? '' : session.readSignature;
+      if (typed) {
+        this.onComposeChanged();
+      }
+    },
+    /**
+     * The text on screen, its pictures where they are by now: the editor still writes the
+     * addresses it was given first.
+     *
+     * @returns {string} the body
+     */
+    shownBody() {
+      return this.withPicturesMoved(this.draftSession, this.email.content.body);
+    },
+    /**
+     * A body written before its text was kept as the draft of this session, its pictures
+     * pointing at their copies. Left alone on any other draft.
+     *
+     * @param {object} session - the draft session
+     * @param {string} body - the body
+     * @returns {string} the body to show, store or send
+     */
+    withPicturesMoved(session, body) {
+      return session.kept && session.kept.draftLocalId === session.localId ? withKeptPictures(body, session.kept) : body;
+    },
+    /**
+     * A composed state read before its text was kept as the draft of this session, as it is
+     * by now: on that draft, with its files and its mailbox. One read since is not changed.
+     *
+     * @param {object} session - the draft session
+     * @param {object} snapshot - the composed state
+     * @returns {object} the state to store
+     */
+    sinceKept(session, snapshot) {
+      const kept = session.kept;
+      if (!kept || kept.draftLocalId !== session.localId) {
+        return snapshot;
+      }
+      const signature = JSON.parse(snapshot.signature);
+      signature[1] = this.withPicturesMoved(session, signature[1]);
+      const text = {
+        ...snapshot,
+        draftLocalId: kept.draftLocalId,
+        body: this.withPicturesMoved(session, snapshot.body),
+        files: snapshot.files.map(file => {
+          const id = file.uploadId && kept.copies[file.uploadId];
+          return id ? {...file, id, uploadId: null, keptUploadId: file.uploadId} : file;
+        }),
+      };
+      if (kept.ownMailbox) {
+        text.mailboxDelegationId = null;
+        text.sendMode = null;
+        signature[6] = null;
+      }
+      text.signature = JSON.stringify(signature);
+      return text;
+    },
+    /**
+     * What a request to keep a text asks for, to tell a request made again from another one.
+     *
+     * @param {object} snapshot - the composed state
+     * @returns {string} its text and its files, as one string
+     */
+    keptText(snapshot) {
+      return JSON.stringify([snapshot.signature, snapshot.files.filter(file => !file.uploading).map(file => [file.id, file.uploadId])]);
     },
     /**
      * Throws the edits away, and the composer with them: the scheduled mail stays as it

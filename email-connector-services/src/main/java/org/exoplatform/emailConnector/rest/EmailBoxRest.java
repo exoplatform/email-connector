@@ -63,6 +63,7 @@ import org.exoplatform.emailConnector.model.EmailSearchCriteria;
 import org.exoplatform.emailConnector.model.EmailSearchResultPage;
 import org.exoplatform.emailConnector.model.FavoriteRemoval;
 import org.exoplatform.emailConnector.model.ForwardedAttachments;
+import org.exoplatform.emailConnector.model.KeptDraft;
 import org.exoplatform.emailConnector.model.MailFolderList;
 import org.exoplatform.emailConnector.model.MailFolderView;
 import org.exoplatform.emailConnector.model.MailFolder;
@@ -75,6 +76,7 @@ import org.exoplatform.emailConnector.exception.SendModeMissingException;
 import org.exoplatform.emailConnector.exception.SendModeUnavailableException;
 import org.exoplatform.emailConnector.model.ScheduledEmail;
 import org.exoplatform.emailConnector.model.UndoableSend;
+import org.exoplatform.emailConnector.rest.model.KeptDraftRequest;
 import org.exoplatform.emailConnector.rest.model.ReadReceiptRequest;
 import org.exoplatform.emailConnector.rest.model.ScheduleRequest;
 import org.exoplatform.emailConnector.exception.ReadReceiptConflictException;
@@ -2077,6 +2079,49 @@ public class EmailBoxRest {
   }
 
   /**
+   * Keeps a text as a new draft with its files, in one step (EXO-98726).
+   *
+   * @param request the caller's request, for the acting user
+   * @param keptDraftRequest the draft to create, the draft its text was written in, and
+   *          its files
+   * @param push whether to also upload the draft to the mail server's Drafts folder
+   * @return the draft as stored, the names of the files it does not have, and the ids of the
+   *         copies
+   */
+  @PostMapping("/drafts/keep")
+  @Secured("users")
+  @Operation(summary = "Keeps a text as a new draft with its files", method = "POST",
+             description = "Creates a draft from a text written in another one, with copies of its files, in one step: the draft appears with its text and every file that can be carried, or not at all. draft.draftLocalId is a UUID the client chooses: asked again with the same one, the draft already kept is answered as it stands. The uploads are not released: the client does it once it has the answer. files names files of the caller's own draft sourceDraftLocalId by id, or commons uploads by uploadId; the pictures the text points at are taken from sourceDraftLocalId too, and the text is pointed at their copies. A file named by id is looked up on the caller's own draft; an upload is taken by its id alone, as POST /drafts/{draftLocalId}/attachments takes it. A file not found, that cannot be read, or would take the draft over the size a mail may carry is left out and named in notKept; copies gives the id of each copy by the id of the file it is made from, or by its upload id. draft is otherwise read as a first save of POST /drafts.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+      @ApiResponse(responseCode = "400", description = "No draft, a local id that is not a UUID (emailConnector.drafts.keep.invalidLocalId), too many files (.tooManyFiles), or what a first save refuses (emailConnector.drafts.save.mailboxNotFound, emailConnector.sendMode.invalid, .noMailbox)"),
+      @ApiResponse(responseCode = "403", description = "Forbidden operation"),
+      @ApiResponse(responseCode = "500", description = "A copy, or the draft, could not be stored. Ask again under the same id"), })
+  public KeptDraft keepAsNewDraft(HttpServletRequest request,
+                                  @Parameter(description = "The draft to create and its files", required = true)
+                                  @RequestBody
+                                  KeptDraftRequest keptDraftRequest,
+                                  @Parameter(description = "When true, also upload the draft to the mail server's Drafts folder")
+                                  @RequestParam(value = "push", required = false, defaultValue = "false")
+                                  boolean push) {
+    if (keptDraftRequest.getDraft() == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+    try {
+      return emailBoxService.keepAsNewDraft(keptDraftRequest.getDraft(),
+                                            keptDraftRequest.getSourceDraftLocalId(),
+                                            keptDraftRequest.getFiles(),
+                                            request.getRemoteUser(),
+                                            push);
+    } catch (IllegalAccessException e) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+    } catch (IllegalStateException e) {
+      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+    }
+  }
+
+  /**
    * Sends the composer's draft, from the mailbox the draft was written in: through its
    * share, filing a copy in its owner's Sent (EXO-90551), when it was written in a
    * mailbox shared with the caller (EXO-90595). A {@code delegationId} that is not the
@@ -2333,7 +2378,7 @@ public class EmailBoxRest {
   @PostMapping("/drafts/{draftLocalId}/undo-send")
   @Secured("users")
   @Operation(summary = "Takes back a mail sent with an Undo", method = "POST",
-             description = "Takes back a mail sent with POST /drafts/{draftLocalId}/send-undoable, while it has not started to go: it is not sent, and goes back to Drafts as it was frozen -- recipients, subject, body, files, threading, mailbox and name -- as a draft that lives only here until its next save pushes it to the mail server again. Answers that draft. 404 for a mail the caller has no such draft or held mail under (one sent and cleaned up included), 409 when it is being sent or was sent (emailConnector.scheduled.sending), or may have been (emailConnector.scheduled.uncertain).")
+             description = "Takes back a mail sent with POST /drafts/{draftLocalId}/send-undoable, while it has not started to go: it is not sent, and goes back to Drafts as it was frozen -- recipients, subject, body, files, threading, mailbox and name -- as a draft that lives only here until its next save pushes it to the mail server again. Answers that draft. 404 for a mail the caller has no such draft or held mail under (one sent and cleaned up included), 409 when it is being sent (emailConnector.scheduled.sending) or was sent (emailConnector.scheduled.sent), or may have been (emailConnector.scheduled.uncertain).")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Taken back"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
@@ -2410,7 +2455,7 @@ public class EmailBoxRest {
   @PutMapping("/scheduled/{draftLocalId}")
   @Secured("users")
   @Operation(summary = "Reschedules a scheduled mail", method = "PUT",
-             description = "Gives a scheduled mail, or one that failed, a new date (epoch ms) and zone, with the same bounds as scheduling. Answers 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending) or its sending could not be confirmed (emailConnector.scheduled.uncertain).")
+             description = "Gives a scheduled mail, or one that failed, a new date (epoch ms) and zone, with the same bounds as scheduling. Answers 404 for a mail the caller has not scheduled, 409 when it is being sent (emailConnector.scheduled.sending) or was sent (emailConnector.scheduled.sent) or its sending could not be confirmed (emailConnector.scheduled.uncertain).")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Bad Request"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
@@ -2454,7 +2499,7 @@ public class EmailBoxRest {
   @PutMapping("/scheduled/{draftLocalId}/content")
   @Secured("users")
   @Operation(summary = "Updates a scheduled mail's content in place", method = "PUT",
-             description = "Replaces the subject, body, recipients and files of a scheduled (or failed) mail, and its date when scheduledDate is given, in one transaction: the mail stays scheduled, is never sent half-edited, and a dispatcher about to send it waits for the update and sends the new content. New files come as uploads in draft.attachments; removedAttachmentIds are stored files to take off it. Answers 400 with a message code (emailConnector.scheduled.recipientsMandatory, .date.tooSoon, .date.tooFar, .timeZone.invalid, emailConnector.mailBox.newEmail.attach.maxSize.error, emailConnector.drafts.attach.uploadGone, emailConnector.drafts.attach.unknown, emailConnector.drafts.send.attachmentGone), 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending) or its sending could not be confirmed (emailConnector.scheduled.uncertain), or when draft.draftRevision, the revision read plus one, is not newer than the stored one (emailConnector.drafts.changedElsewhere); nothing is changed then. draft.sendMode, when given, changes the name the mail goes out in (NONE, ON_BEHALF or AS), and the name it is left in is checked against the shared mailbox owner's consent: 403 emailConnector.sendMode.missing.ON_BEHALF|AS, 400 emailConnector.sendMode.invalid, .noMailbox, .disabled, .unsupported or .refusedByServer, 410 when the mailbox is no longer shared; nothing is changed then.")
+             description = "Replaces the subject, body, recipients and files of a scheduled (or failed) mail, and its date when scheduledDate is given, in one transaction: the mail stays scheduled, is never sent half-edited, and a dispatcher about to send it waits for the update and sends the new content. New files come as uploads in draft.attachments; removedAttachmentIds are stored files to take off it. Answers 400 with a message code (emailConnector.scheduled.recipientsMandatory, .date.tooSoon, .date.tooFar, .timeZone.invalid, emailConnector.mailBox.newEmail.attach.maxSize.error, emailConnector.drafts.attach.uploadGone, emailConnector.drafts.attach.unknown, emailConnector.drafts.send.attachmentGone), 404 for a mail the caller has not scheduled, 409 when it is being sent (emailConnector.scheduled.sending) or was sent (emailConnector.scheduled.sent) or its sending could not be confirmed (emailConnector.scheduled.uncertain), or when draft.draftRevision, the revision read plus one, is not newer than the stored one (emailConnector.drafts.changedElsewhere); nothing is changed then. draft.sendMode, when given, changes the name the mail goes out in (NONE, ON_BEHALF or AS), and the name it is left in is checked against the shared mailbox owner's consent: 403 emailConnector.sendMode.missing.ON_BEHALF|AS, 400 emailConnector.sendMode.invalid, .noMailbox, .disabled, .unsupported or .refusedByServer, 410 when the mailbox is no longer shared; nothing is changed then.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Bad Request"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
@@ -2503,7 +2548,7 @@ public class EmailBoxRest {
   @DeleteMapping("/scheduled/{draftLocalId}")
   @Secured("users")
   @Operation(summary = "Cancels a scheduled mail", method = "DELETE",
-             description = "Removes the schedule: the mail goes back to Drafts with its content, attachments and threading, as a draft that lives only here until its next save pushes it to the mail server again. Answers 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending).")
+             description = "Removes the schedule: the mail goes back to Drafts with its content, attachments and threading, as a draft that lives only here until its next save pushes it to the mail server again. Answers 404 for a mail the caller has not scheduled, 409 when it is being sent (emailConnector.scheduled.sending) or was sent (emailConnector.scheduled.sent).")
   @ApiResponses(value = { @ApiResponse(responseCode = "204", description = "Cancelled"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),
@@ -2535,7 +2580,7 @@ public class EmailBoxRest {
   @PostMapping("/scheduled/{draftLocalId}/send")
   @Secured("users")
   @Operation(summary = "Sends a scheduled mail now", method = "POST",
-             description = "Sends a scheduled mail at once, or retries one that failed or whose sending could not be confirmed (the caller decides: a retry of an uncertain mail may deliver it twice). It takes the same claim as the dispatcher, so of the two racing only one sends. Answers the mail as it now stands -- status SENT when it went out, else its status and reason code -- 404 for a mail the caller has not scheduled, 409 when it is being sent or sent (emailConnector.scheduled.sending), or when readRevision is given and the text was changed since (emailConnector.drafts.changedElsewhere): nothing is sent then.")
+             description = "Sends a scheduled mail at once, or retries one that failed or whose sending could not be confirmed (the caller decides: a retry of an uncertain mail may deliver it twice). It takes the same claim as the dispatcher, so of the two racing only one sends. Answers the mail as it now stands -- status SENT when it went out, else its status and reason code -- 404 for a mail the caller has not scheduled, 409 when it is being sent (emailConnector.scheduled.sending) or was sent (emailConnector.scheduled.sent), or when readRevision is given and the text was changed since (emailConnector.drafts.changedElsewhere): nothing is sent then.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "403", description = "Forbidden operation"),
       @ApiResponse(responseCode = "404", description = "Not found"),

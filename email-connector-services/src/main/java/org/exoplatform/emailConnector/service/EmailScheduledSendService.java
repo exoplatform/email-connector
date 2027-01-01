@@ -645,8 +645,9 @@ public class EmailScheduledSendService {
    * @throws IllegalAccessException if the sender may not use their mailbox
    * @throws ObjectNotFoundException if the sender has no such held mail (sent and
    *           cleaned up, or never theirs)
-   * @throws ScheduledSendConflictException when the mail is being sent or was sent
-   *           ({@code emailConnector.scheduled.sending}), or may have been
+   * @throws ScheduledSendConflictException when the mail is being sent
+   *           ({@code emailConnector.scheduled.sending}), was sent
+   *           ({@code emailConnector.scheduled.sent}), or may have been
    *           ({@link #UNCERTAIN_CONFLICT})
    */
   public Email undoSend(String draftLocalId, String username) throws IllegalAccessException, ObjectNotFoundException {
@@ -1389,8 +1390,11 @@ public class EmailScheduledSendService {
     if (row == null) {
       throw new ObjectNotFoundException(draftLocalId);
     }
-    throw new ScheduledSendConflictException(row.getStatus() == ScheduledSendStatus.UNCERTAIN ? UNCERTAIN_CONFLICT
-                                                                                              : ScheduledSendConflictException.SENDING);
+    throw new ScheduledSendConflictException(switch (row.getStatus()) {
+    case UNCERTAIN -> UNCERTAIN_CONFLICT;
+    case SENT -> ScheduledSendConflictException.SENT;
+    default -> ScheduledSendConflictException.SENDING;
+    });
   }
 
   /**

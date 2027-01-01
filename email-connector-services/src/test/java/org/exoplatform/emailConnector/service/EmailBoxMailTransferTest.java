@@ -71,6 +71,7 @@ import org.exoplatform.emailConnector.model.RawEmailRef;
 import org.exoplatform.emailConnector.model.UserEmailSetting;
 import org.exoplatform.emailConnector.provider.EmailCredentialsResolver;
 import org.exoplatform.emailConnector.storage.EmailBoxStorage;
+import org.exoplatform.emailConnector.storage.EmailKeptDraftStorage;
 import org.exoplatform.emailConnector.storage.EmailFolderStorage;
 import org.exoplatform.emailConnector.storage.EmailReadReceiptAnswerStorage;
 import org.exoplatform.emailConnector.storage.EmailScheduledSendStorage;
@@ -109,6 +110,9 @@ class EmailBoxMailTransferTest {
 
   @MockitoBean
   private EmailBoxStorage         emailBoxStorage;
+
+  @MockitoBean
+  private EmailKeptDraftStorage   emailKeptDraftStorage;
 
   @MockitoBean
   private SettingService          settingService;
