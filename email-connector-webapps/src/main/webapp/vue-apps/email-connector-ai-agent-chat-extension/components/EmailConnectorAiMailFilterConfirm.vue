@@ -27,7 +27,7 @@
       color="primary"
       indeterminate />
     <div v-else-if="!card" role="alert">
-      {{ $t(outdated ? 'AiAgentChat.mailFilter.outdated' : 'AiAgentChat.mailFilter.unreadable') }}
+      {{ $t(outdated ? 'AiAgentChat.mailFilter.changedOrDeleted' : 'AiAgentChat.mailFilter.notShown') }}
     </div>
     <template v-else>
       <div>{{ $t(`AiAgentChat.mailFilter.question.${action}`) }}</div>
@@ -100,7 +100,7 @@
         v-if="changed"
         class="mt-2"
         role="alert">
-        {{ $t('AiAgentChat.mailFilter.changed') }}
+        {{ $t('AiAgentChat.mailFilter.changedSince') }}
       </div>
     </template>
   </div>
