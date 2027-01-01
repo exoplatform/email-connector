@@ -12345,8 +12345,9 @@ public class EmailBoxService {
                                Map<String, EmailAttachment> copies,
                                List<String> notKept) {
     long total = 0;
+    Map<Long, EmailAttachment> sourceFiles = sourceFiles(sourceDraftLocalId, username);
     for (KeptDraftFile file : asked) {
-      EmailAttachment row = sourceFile(file, sourceDraftLocalId, username);
+      EmailAttachment row = sourceFiles.get(file.getId());
       String name = nameToKeep(file, row);
       boolean tooLarge = total + knownSize(file, row) > MAX_OUTGOING_ATTACHMENTS_SIZE;
       byte[] bytes = tooLarge ? null : bytesToKeep(file, row);
@@ -12375,18 +12376,16 @@ public class EmailBoxService {
   }
 
   /**
-   * The row of a file on the draft a kept text was written in, when it is the user's.
+   * The files of the draft a kept text was written in, when it is the user's.
    *
-   * @param file the file asked for
    * @param sourceDraftLocalId that draft, may be null
    * @param username the mailbox owner
-   * @return the row, or null
+   * @return the rows by their id, empty when the user has no such draft
    */
-  private EmailAttachment sourceFile(KeptDraftFile file, String sourceDraftLocalId, String username) {
-    return file.getId() == null || StringUtils.isBlank(sourceDraftLocalId) ? null
-                                                                          : emailBoxStorage.getDraftAttachment(username,
-                                                                                                               sourceDraftLocalId,
-                                                                                                               file.getId());
+  private Map<Long, EmailAttachment> sourceFiles(String sourceDraftLocalId, String username) {
+    Map<Long, EmailAttachment> files = new HashMap<>();
+    emailBoxStorage.getDraftAttachments(username, sourceDraftLocalId).forEach(row -> files.put(row.getId(), row));
+    return files;
   }
 
   /**
@@ -12433,8 +12432,9 @@ public class EmailBoxService {
     List<String> names = new ArrayList<>();
     Map<String, Long> copies = new HashMap<>();
     List<KeptDraftFile> unnamed = new ArrayList<>();
+    Map<Long, EmailAttachment> sourceFiles = sourceFiles(sourceDraftLocalId, username);
     for (KeptDraftFile file : asked) {
-      EmailAttachment row = sourceFile(file, sourceDraftLocalId, username);
+      EmailAttachment row = sourceFiles.get(file.getId());
       if (row == null && file.getId() != null && DEFAULT_PICTURE_NAME.equals(file.getName())) {
         unnamed.add(file);
         continue;

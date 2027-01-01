@@ -500,16 +500,16 @@ function newDraftSession() {
     // user's own mailbox. A share that merely ended still takes the draft.
     kept: null,
     // The edits of a scheduled mail that could not be kept as a new draft are on screen:
-    // {alreadySent, draftLocalId, newLocalId, asked}: whether that mail went out without them,
-    // the draft their pictures are on, the id they were asked under, and what was asked
-    // (keptText). Their first save asks again, files
+    // {alreadySent, refusal, draftLocalId, newLocalId, asked}: whether that mail went out
+    // without them, why it could not take them, the draft their pictures are on, the id they
+    // were asked under, and what was asked (keptText). Their first save asks again, files
     // included, under that id while nothing changed: an answer may have been lost (writeDraft).
     keepAs: null,
     // The files on screen when the composer was left (flushDraft), null before.
     filesLeft: null,
-    // Whether a file could not follow the text into its draft since the last click on Send:
-    // the mail does not go without it unless asked again.
-    keptWithout: false,
+    // The names of the files that could not follow the text into its draft since the last
+    // click on Send: the mail does not go without them unless asked again.
+    keptWithout: [],
     // The uploads the draft took with its text: a send asked before that names them still.
     taken: [],
     // The text on screen is stored nowhere, however untouched it looks (keepAsNewDraft).
@@ -2291,9 +2291,8 @@ export default {
         // that draft is created under, so that asking twice keeps it once. The files of a
         // scheduled mail stay with it: only those added on screen follow its edits.
         draftLocalId: this.scheduledEdit?.draftLocalId || this.draftSession.localId,
-        // A file added from Documents has the id of its document until it is stored.
         files: this.attachments.filter(attachment => !this.scheduledEdit || !attachment.stored)
-          .map(({id, uploadId, name, mimeType, uploading, stored}) => ({id: stored ? id : null, uploadId, name, mimeType, uploading})),
+          .map(chip => ({...this.fileOfChip(chip), chip})),
         newLocalId: newDraftLocalId(),
       };
     },
@@ -2728,7 +2727,7 @@ export default {
         }
         const kept = await this.storeAsNewDraft(text);
         await this.showKeptDraft(session, text, kept);
-        this.sayTextKept(kept.notKept, kept.sentWithout);
+        this.sayTextKept(kept.notKept, kept.sentWithout, text.refusal);
         return;
       }
       const text = this.sinceKept(session, snapshot);
@@ -3108,7 +3107,7 @@ export default {
       }
       try {
         const {notKept, sentWithout} = await this.storeAsNewDraft(snapshot);
-        this.sayTextKept(notKept, sentWithout);
+        this.sayTextKept(notKept, sentWithout, snapshot.refusal);
         return !notKept.length;
       } catch (e) {
         this.recoverText(session, snapshot, again);
@@ -3122,17 +3121,19 @@ export default {
      * @param {Array} notKept - the names of those files, may be empty
      * @param {boolean} sentWithout - whether they were added to a scheduled mail that went out
      *          without them: said with the files, or the user could send it twice
+     * @param {string} refusal - why that mail could not take the text, when it is being sent
+     *          or may have been: said first, for the same reason
      * @returns {void}
      */
-    sayTextKept(notKept, sentWithout) {
+    sayTextKept(notKept, sentWithout = false, refusal = '') {
       if (sentWithout) {
         const scheduled = 'emailConnector.mailBox.newEmail.drawer.scheduled';
-        this.sayOfText(`${scheduled}.sentWithoutFile`, 'warning', notKept, `${this.$t(`${scheduled}.alreadySent`)} `);
+        this.sayOfText(`${scheduled}.sentWithoutFile`, 'warning', notKept, this.$t(`${scheduled}.alreadySent`));
         this.$root.$emit('refresh-email-box');
         return;
       }
       const key = 'emailConnector.mailBox.newEmail.drawer.draft.changed';
-      this.sayOfText(notKept.length ? `${key}.keptWithoutFiles` : `${key}.keptAsNew`, notKept.length ? 'warning' : 'info', notKept);
+      this.sayOfText(notKept.length ? `${key}.keptWithoutFiles` : `${key}.keptAsNew`, notKept.length || refusal ? 'warning' : 'info', notKept, refusal);
       this.$root.$emit('refresh-email-box');
     },
     /**
@@ -3142,13 +3143,14 @@ export default {
      * @param {string} key - the message
      * @param {string} alertType - its type
      * @param {Array} names - the files it names, each said once
-     * @param {string} before - what is said before it, in the same message
+     * @param {string} before - what is said before it, in the same message: closed by a full
+     *          stop when it has none
      * @returns {void}
      */
     sayOfText(key, alertType, names = [], before = '') {
       document.dispatchEvent(new CustomEvent('alert-message', {detail: {
         alertType,
-        alertMessage: before + this.$t(key, {0: [...new Set(names)].join(', ')}),
+        alertMessage: [before.replace(/[^.!?]$/, '$&.'), this.$t(key, {0: [...new Set(names)].join(', ')})].filter(Boolean).join(' '),
       }}));
     },
     /**
@@ -3165,9 +3167,9 @@ export default {
       const busy = this.newEmailDrawer || this.opening;
       const names = busy ? [] : this.namesOfFiles(snapshot);
       if (names.length) {
-        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.reopenedWithoutFiles', 'error', names);
+        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.reopenedWithoutFiles', 'error', names, snapshot.refusal);
       } else if (!again) {
-        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error');
+        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error', [], snapshot.refusal);
       }
       if (busy) {
         setTimeout(() => this.keepAsNewDraft(session, snapshot, true), KEEP_AGAIN_MS);
@@ -3202,8 +3204,10 @@ export default {
      */
     async storeAsNewDraft(snapshot) {
       const draft = {...this.draftPayload(snapshot, null, 1), draftLocalId: snapshot.newLocalId};
-      const files = snapshot.files.filter(file => !file.uploading);
-      const uploading = snapshot.files.filter(file => file.uploading).map(file => file.name);
+      // A file that was going up when the text was put aside may be on its draft by now.
+      const all = snapshot.files.map(file => (file.uploading && file.chip ? this.fileOfChip(file.chip) : file));
+      const files = all.filter(file => !file.uploading);
+      const uploading = all.filter(file => file.uploading).map(file => file.name);
       const ask = async attempt => {
         try {
           return await this.$emailConnectorMailBoxService.keepAsNewDraft(draft, snapshot.draftLocalId, files, true);
@@ -3229,6 +3233,16 @@ export default {
       const notKept = [...(kept.notKept || []), ...uploading];
       const added = files.filter(file => !copies[file.id || file.uploadId]).length + uploading.length;
       return {draft: kept.draft, notKept, sentWithout: !!snapshot.alreadySent && !!notKept.length && notKept.length <= added, copies};
+    },
+    /**
+     * What a file on screen is asked for by, as it is now. One added from Documents has the
+     * id of its document until it is stored.
+     *
+     * @param {object} chip - the file on screen
+     * @returns {object} {id, uploadId, name, mimeType, uploading}
+     */
+    fileOfChip({id, uploadId, name, mimeType, uploading, stored}) {
+      return {id: stored ? id : null, uploadId, name, mimeType, uploading};
     },
     /**
      * The names of the files a composed state had: its chips, and the pictures of its text.
@@ -3272,7 +3286,7 @@ export default {
       const snapshot = this.snapshotDraft();
       session.sending = true;
       session.gone = false;
-      session.keptWithout = false;
+      session.keptWithout = [];
       session.askedSignature = snapshot.signature;
       this.cancelDraftTimers();
       return {session, generation: session.generation, snapshot, mail};
@@ -3302,21 +3316,26 @@ export default {
         // would leave it in Drafts.
         throw new Error('The text is not stored');
       }
-      if (session.keptWithout) {
-        throw Object.assign(new Error('A file is missing'), {code: TEXT_NOT_KEPT});
+      if (session.keptWithout.length) {
+        throw Object.assign(new Error('A file is missing'), {code: TEXT_NOT_KEPT, notKept: session.keptWithout});
       }
       const conflict = session.conflict;
       if (conflict) {
         // Off the session while it is stored, so that leaving does not store it twice.
         session.conflict = null;
         if (conflict.other.snapshot?.hasContent) {
+          let notKept;
           try {
-            const {notKept} = await this.storeAsNewDraft(conflict.other.snapshot);
+            notKept = (await this.storeAsNewDraft(conflict.other.snapshot)).notKept;
             this.sayTextKept(notKept);
           } catch (e) {
             session.conflict = session.conflict || conflict;
             this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error');
             throw Object.assign(new Error('The text aside is not stored'), {code: TEXT_NOT_KEPT});
+          }
+          if (notKept.length) {
+            // The text is kept: asked again, the mail goes.
+            throw Object.assign(new Error('A file is missing'), {code: TEXT_NOT_KEPT, notKept});
           }
           this.requireTextAsked(session, generation);
         }
@@ -3378,13 +3397,14 @@ export default {
     /**
      * A mail that did not go. The composer is given back to the user when it is still on
      * it; left meanwhile, what it held is stored as leaving it would have, and the user is
-     * told the mail did not go.
+     * told the mail did not go, with the files missing on the text kept first, if any.
      *
      * @param {object} session - the draft session it was asked in
      * @param {string} message - the message to tell it with
+     * @param {object} error - why it did not go
      * @returns {boolean} true when the composer was left, and everything said
      */
-    onNotSent(session, message) {
+    onNotSent(session, message, error) {
       session.sending = false;
       if (session === this.draftSession) {
         this.loading = false;
@@ -3399,7 +3419,11 @@ export default {
       if (left) {
         this.storeLeftText(session, left);
       }
-      this.$root.$emit('alert-message', this.$t(message), 'error');
+      if (error?.notKept?.length) {
+        this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.keptWithoutFiles', 'error', error.notKept, this.$t(message));
+      } else {
+        this.$root.$emit('alert-message', this.$t(message), 'error');
+      }
       return true;
     },
     /**
@@ -3413,7 +3437,7 @@ export default {
      */
     onDraftChangedRefusal(error) {
       if (error?.code === TEXT_NOT_KEPT) {
-        // Said already; nothing went out, and both texts are still here.
+        // Said already; nothing went out, and no text is lost.
         return true;
       }
       if (error?.code !== DRAFT_CHANGED_ELSEWHERE) {
@@ -3752,7 +3776,7 @@ export default {
         // The row and its server copy are already gone.
         this.closeSent(asked);
       }).catch(error => {
-        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error') || this.onDraftChangedRefusal(error)) {
+        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error', error) || this.onDraftChangedRefusal(error)) {
           return;
         }
         // The owner's mail server refused the mail in their name (EXO-90583): nothing went
@@ -3850,7 +3874,7 @@ export default {
           this.transmit(asked);
           return;
         }
-        if (!this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error')
+        if (!this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.send.error', error)
             && !this.onDraftChangedRefusal(error) && !this.onScheduleIdentityRefused(error)) {
           this.$root.$emit('alert-message', this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
             'emailConnector.mailBox.newEmail.drawer.send.error'), 'error');
@@ -4011,7 +4035,7 @@ export default {
         this.$root.$emit('scheduled-emails-changed');
         this.$root.$emit('refresh-email-box');
       } catch (error) {
-        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.schedule.error')) {
+        if (this.onNotSent(session, 'emailConnector.mailBox.newEmail.drawer.schedule.error', error)) {
           return;
         }
         this.scheduleMode = this.scheduleMode && error?.code !== DRAFT_CHANGED_ELSEWHERE;
@@ -4304,8 +4328,10 @@ export default {
     async onScheduledEditRefused(error, asked) {
       const changed = error?.code === DRAFT_CHANGED_ELSEWHERE;
       const alreadySent = !changed && error?.status === 409;
-      // Not when it could not be confirmed: nothing is then said of what the mail has.
-      const surelySent = alreadySent && error.code !== 'emailConnector.scheduled.uncertain';
+      // Only when the server says so: a mail being sent may still fail.
+      const surelySent = alreadySent && error.code === 'emailConnector.scheduled.sent';
+      const refusal = alreadySent ? this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
+        'emailConnector.mailBox.newEmail.drawer.scheduled.updateError') : '';
       const lost = changed || error?.status === 409 || error?.status === 404;
       const sayReason = () => this.$root.$emit('alert-message', changed ? this.$t('emailConnector.mailBox.newEmail.drawer.draft.changed')
         : this.$emailConnectorMailBoxService.scheduledErrorMessage(error, this,
@@ -4313,7 +4339,7 @@ export default {
       if (this.isLeft(asked.session)) {
         sayReason();
         if (asked.snapshot) {
-          await this.keepAsNewDraft(asked.session, {...asked.snapshot, alreadySent: surelySent});
+          await this.keepAsNewDraft(asked.session, {...asked.snapshot, alreadySent: surelySent, refusal});
         }
       } else if (this.onScheduleIdentityRefused(error)) {
         return;
@@ -4323,14 +4349,16 @@ export default {
         this.finishScheduledEdit(asked);
         return;
       } else if (lost) {
-        const kept = await this.keepEditsAsNewDraft(surelySent);
+        const kept = await this.keepEditsAsNewDraft(surelySent, refusal);
         if (!kept) {
-          sayReason();
-          this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error');
-        } else if (changed || kept.notKept.length) {
-          this.sayTextKept(kept.notKept, kept.sentWithout);
+          if (!refusal) {
+            sayReason();
+          }
+          this.sayOfText('emailConnector.mailBox.newEmail.drawer.draft.changed.notKept', 'error', [], refusal);
+        } else if (changed || kept.notKept.length || (alreadySent && !surelySent)) {
+          this.sayTextKept(kept.notKept, kept.sentWithout, refusal);
         } else {
-          this.$root.$emit('alert-message', this.$t(alreadySent
+          this.$root.$emit('alert-message', this.$t(surelySent
             ? 'emailConnector.mailBox.newEmail.drawer.scheduled.alreadySent'
             : 'emailConnector.mailBox.newEmail.drawer.scheduled.gone'), 'warning');
         }
@@ -4352,11 +4380,12 @@ export default {
      * draft; a save asked meanwhile waits for it.
      *
      * @param {boolean} alreadySent - whether that mail went out without these edits
-     * @returns {Promise<object>} {draft, notKept} once the new draft is stored
+     * @param {string} refusal - why it could not take them, when it is being sent or may have been
+     * @returns {Promise<object>} {draft, notKept, sentWithout} once the new draft is stored
      *          (storeAsNewDraft), null when given up
      */
-    async keepEditsAsNewDraft(alreadySent) {
-      const snapshot = {...this.snapshotDraft(), alreadySent};
+    async keepEditsAsNewDraft(alreadySent, refusal) {
+      const snapshot = {...this.snapshotDraft(), alreadySent, refusal};
       // Still going up: it stays a chip, and joins the draft by itself once there.
       snapshot.files = snapshot.files.filter(file => !file.uploading);
       this.scheduleMode = false;
@@ -4366,7 +4395,7 @@ export default {
       this.title = this.$t('emailConnector.mailBox.newEmail.drawer.draft.title');
       const session = this.draftSession;
       session.unsaved = true;
-      session.keepAs = {alreadySent, draftLocalId: snapshot.draftLocalId, newLocalId: snapshot.newLocalId, asked: this.keptText(snapshot)};
+      session.keepAs = {alreadySent, refusal, draftLocalId: snapshot.draftLocalId, newLocalId: snapshot.newLocalId, asked: this.keptText(snapshot)};
       session.pending++;
       this.loading = true;
       try {
@@ -4412,7 +4441,7 @@ export default {
       session.state = draft.draftState;
       session.unsaved = false;
       session.keepAs = null;
-      session.keptWithout = !!notKept.length;
+      session.keptWithout = notKept;
       session.taken = snapshot.files.map(file => file.uploadId).filter(uploadId => copies[uploadId]);
       const files = this.isLeft(session) ? session.filesLeft : this.attachments;
       const shown = new Set((files || []).map(attachment => attachment.uploadId));

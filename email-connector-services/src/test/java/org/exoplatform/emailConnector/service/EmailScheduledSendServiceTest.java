@@ -354,6 +354,10 @@ public class EmailScheduledSendServiceTest {
     ScheduledSendConflictException conflict = assertThrows(ScheduledSendConflictException.class,
                                                            () -> service.updateContent(LOCAL_ID, draft(), null, null, null, USER));
     assertEquals(ScheduledSendConflictException.SENDING, conflict.getMessage());
+    row.setStatus(ScheduledSendStatus.SENT);
+    assertEquals(ScheduledSendConflictException.SENT,
+                 assertThrows(ScheduledSendConflictException.class,
+                              () -> service.updateContent(LOCAL_ID, draft(), null, null, null, USER)).getMessage());
     row.setStatus(ScheduledSendStatus.UNCERTAIN);
     assertEquals(EmailScheduledSendService.UNCERTAIN_CONFLICT,
                  assertThrows(ScheduledSendConflictException.class,
@@ -368,7 +372,7 @@ public class EmailScheduledSendServiceTest {
                   () -> service.updateContent(LOCAL_ID, noRecipient, null, null, null, USER));
     assertRefused(EmailScheduledSendService.DATE_TOO_SOON,
                   () -> service.updateContent(LOCAL_ID, draft(), null, System.currentTimeMillis() + 1000, "UTC", USER));
-    verify(emailBoxService, times(3)).updateScheduledDraft(any(Email.class), any(), eq(USER), any(EmailBoxService.ScheduleTaker.class));
+    verify(emailBoxService, times(4)).updateScheduledDraft(any(Email.class), any(), eq(USER), any(EmailBoxService.ScheduleTaker.class));
   }
 
   /**
