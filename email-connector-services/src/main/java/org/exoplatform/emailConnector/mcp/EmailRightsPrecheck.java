@@ -122,13 +122,19 @@ public class EmailRightsPrecheck implements McpToolCallPrecheck {
    * @param arguments the call arguments, camel-case keys
    * @param username the user the call runs as
    * @throws IllegalArgumentException with a text written for the assistant when
-   *           the user has no right to do it, or can't see what it is on
+   *           the user has no right to do it, can't see what it is on, or names
+   *           emails or a draft {@link EmailMcpTool} would refuse to act on
    */
   @Override
   public void check(String toolName, Map<String, Object> arguments, String username) {
     if (DELETE_DRAFT.equals(toolName)) {
-      if (StringUtils.isNotBlank(text(arguments, "draftId")) && getDraft(arguments, username) == null) {
-        throw McpToolRights.notFound();
+      String draftId = text(arguments, "draftId");
+      if (StringUtils.isNotBlank(draftId)) {
+        Email draft = getDraft(arguments, username);
+        if (draft == null) {
+          throw McpToolRights.notFound();
+        }
+        EmailMcpTool.requireDeletable(draft, draftId, text(arguments, "subject"), texts(arguments, "to"));
       }
       return;
     }
@@ -136,10 +142,21 @@ public class EmailRightsPrecheck implements McpToolCallPrecheck {
     if (share != null) {
       checkShare(share, DELETE.equals(toolName), username);
     }
-    for (Long emailId : ids(arguments, "emailIds")) {
-      if (getEmail(emailId, share, username) == null) {
+    Collection<Long> emailIds = ids(arguments, "emailIds");
+    Collection<Long> mailRemoteIds = ids(arguments, "mailRemoteIds");
+    EmailMcpTool.requireNoNull(arguments.get("emailIds") instanceof Collection<?> values ? values : null);
+    EmailMcpTool.requireIdsInShare(emailIds, mailRemoteIds, share);
+    List<Email> emails = new ArrayList<>();
+    for (Long emailId : emailIds) {
+      Email email = getEmail(emailId, share, username);
+      if (email == null) {
         throw McpToolRights.notFound();
       }
+      EmailMcpTool.requireInInbox(email, emailId, share);
+      emails.add(email);
+    }
+    if (!emails.isEmpty()) {
+      EmailMcpTool.requireSameMails(mailRemoteIds, emails.stream().map(Email::getMailRemoteId).toList());
     }
   }
 
@@ -340,6 +357,15 @@ public class EmailRightsPrecheck implements McpToolCallPrecheck {
    */
   private static String text(Map<String, Object> arguments, String name) {
     return Objects.toString(arguments.get(name), null);
+  }
+
+  /**
+   * @param arguments the call arguments
+   * @param name the name of an argument that lists texts
+   * @return its texts, null when it lists none
+   */
+  private static List<String> texts(Map<String, Object> arguments, String name) {
+    return arguments.get(name) instanceof Collection<?> values ? values.stream().map(value -> Objects.toString(value, null)).toList() : null; // NOSONAR as the tool receives it
   }
 
   /**

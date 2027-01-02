@@ -50,7 +50,7 @@ class AiToolDefinitionUpgradesTest {
 
   /** How many earlier definitions of each changed tool the history of every ref holds. */
   private static final Map<String, Integer> EARLIER_DEFINITIONS       = Map.of("list_emails", 10, "get_unread_count", 2, "search_emails", 22,
-                                                                               "create_mail_filter", 2);
+                                                                               "create_mail_filter", 2, "delete_email", 4);
 
   /**
    * The definition of list_emails feature/rtd shipped before its page was
@@ -90,6 +90,13 @@ class AiToolDefinitionUpgradesTest {
                                                                      "832eba8c84548e7d87c0a5a197cd154b004e80fabc405e672b486e05ea0e1179";
 
   /**
+   * The definition of delete_email feature/rtd shipped before it said where the
+   * emails go (EXO-98516).
+   */
+  private static final String               DELETE_EMAIL_BEFORE_98516 =
+                                                                     "9c483f4c21bbfb1ee21f49d0afb3b7e998411d0d518b27cbfc4f05fbd4f81d42";
+
+  /**
    * Each changed tool lists every earlier definition, the one feature/rtd
    * shipped included, and never the one it ships, which an instance keeps
    * anyway. Mutants: a digest removed, the shipped digest added, the entry
@@ -115,6 +122,7 @@ class AiToolDefinitionUpgradesTest {
     assertTrue(replaced.get("get_unread_count").contains(UNREAD_COUNT_BEFORE_95694));
     assertTrue(replaced.get("search_emails").contains(SEARCH_EMAILS_BEFORE_98432));
     assertTrue(replaced.get("create_mail_filter").contains(MAIL_FILTER_BEFORE_98504));
+    assertTrue(replaced.get("delete_email").contains(DELETE_EMAIL_BEFORE_98516));
   }
 
   /**

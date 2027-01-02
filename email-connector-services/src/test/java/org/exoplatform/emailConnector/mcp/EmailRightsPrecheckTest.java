@@ -31,6 +31,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -97,6 +98,8 @@ class EmailRightsPrecheckTest {
    */
   @BeforeEach
   void setUp() throws Exception {
+    Email shared = email("Order", "Paul", 2000L);
+    shared.setFolder(INBOX);
     SharedMailboxEntry share = mock(SharedMailboxEntry.class);
     lenient().when(share.delegationId()).thenReturn(3L);
     lenient().when(share.folderKey()).thenReturn(INBOX);
@@ -106,7 +109,7 @@ class EmailRightsPrecheckTest {
     lenient().when(emailDelegationService.roleFolderKey(MARY, 3L, FolderRole.TRASH)).thenReturn("CUSTOM:2");
     lenient().when(emailDelegationService.roleFolderKey(MARY, 3L, FolderRole.ARCHIVE)).thenReturn("CUSTOM:4");
     lenient().when(emailBoxService.getOwnMailboxEmailById(7L, MARY)).thenReturn(email("Invoice", "Anna", 1000L));
-    lenient().when(emailBoxService.getSharedMailboxEmailById(7L, MARY, 3L)).thenReturn(email("Order", "Paul", 2000L));
+    lenient().when(emailBoxService.getSharedMailboxEmailById(7L, MARY, 3L)).thenReturn(shared);
   }
 
   /** The three tools, and no other. */
@@ -139,6 +142,53 @@ class EmailRightsPrecheckTest {
     assertRefused(McpToolRights.NOT_FOUND, tool, Map.of("emailIds", List.of(7, 8)));
     assertRefused(McpToolRights.NOT_FOUND, tool, Map.of("mailbox", SALES, "emailIds", List.of(8)));
     assertRefused(McpToolRights.NOT_FOUND, tool, Map.of("mailbox", "other@acme.com", "emailIds", List.of(7)));
+  }
+
+  /**
+   * What the tool refuses for what it names is refused before the card: an email
+   * outside the inbox or not on the mail server, numbers that name other emails.
+   *
+   * @param tool an action on emails
+   * @throws Exception never
+   */
+  @ParameterizedTest
+  @ValueSource(strings = { DELETE, ARCHIVE })
+  void whatTheToolWouldRefuseIsNeverAsked(String tool) throws Exception {
+    Email sent = email("Sent", "Mary", 1000L);
+    sent.setFolder(MailFolder.SENT);
+    lenient().when(emailBoxService.getOwnMailboxEmailById(9L, MARY)).thenReturn(sent);
+    assertRefusedWith("not in the inbox", tool, Map.of("emailIds", List.of(7, 9)));
+    lenient().when(emailBoxService.getSharedMailboxEmailById(9L, MARY, 3L)).thenReturn(email("Own inbox", "Paul", 2000L));
+    assertRefusedWith("not in the inbox", tool, Map.of("mailbox", SALES, "emailIds", List.of(9)));
+    sent.setMailRemoteId(null);
+    assertRefusedWith("not on the mail server", tool, Map.of("emailIds", List.of(9)));
+    assertRefusedWith("do not name the same mails", tool, Map.of("emailIds", List.of(7), "mailRemoteIds", List.of(13)));
+    assertDoesNotThrow(() -> precheck.check(tool, Map.of("emailIds", List.of(7), "mailRemoteIds", List.of(12)), MARY));
+    assertRefusedWith("must not contain a null", tool, Map.of("emailIds", Arrays.asList(7, null)));
+    assertRefusedWith("In a shared mailbox", tool, Map.of("mailbox", SALES, "mailRemoteIds", List.of(12)));
+  }
+
+  /**
+   * A draft the tool wouldn't delete is refused before the card: scheduled,
+   * written in a shared mailbox, or not the one the call describes.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aDraftTheToolWouldRefuseIsNeverAsked() throws Exception {
+    Email draft = email("Plan", null, null);
+    draft.setTo(List.of(recipient("Anna", "anna@acme.com")));
+    lenient().when(emailBoxService.getDraft("d1", MARY)).thenReturn(draft);
+    Map<String, Object> call = Map.of("draftId", "d1", "subject", "Plan", "to", List.of("Anna@acme.com"));
+    assertDoesNotThrow(() -> precheck.check(DRAFT, call, MARY));
+    assertRefusedWith("must be the draft's own", DRAFT, Map.of("draftId", "d1", "subject", "Other", "to", List.of("anna@acme.com")));
+    assertRefusedWith("must be the draft's own", DRAFT, Map.of("draftId", "d1", "subject", "Plan"));
+    assertRefusedWith("bare addresses", DRAFT, Map.of("draftId", "d1", "subject", "Plan", "to", List.of("Anna <anna@acme.com>")));
+    draft.setScheduled(true);
+    assertRefusedWith("scheduled to be sent", DRAFT, call);
+    draft.setScheduled(false);
+    draft.setSendDelegationId(3L);
+    assertRefusedWith("mailbox shared with you", DRAFT, call);
   }
 
   /**
@@ -200,7 +250,9 @@ class EmailRightsPrecheckTest {
     draft.setTo(List.of(recipient("Anna", "anna@acme.com"), recipient(null, "paul@acme.com")));
     draft.setBcc(List.of(recipient("Zoe", "zoe@acme.com")));
     lenient().when(emailBoxService.getDraft("d1", MARY)).thenReturn(draft);
-    assertDoesNotThrow(() -> precheck.check(DRAFT, Map.of("draftId", " d1 "), MARY));
+    assertDoesNotThrow(() -> precheck.check(DRAFT,
+                                            Map.of("draftId", " d1 ", "subject", "Plan", "to", List.of("anna@acme.com", "paul@acme.com")),
+                                            MARY));
     assertDoesNotThrow(() -> precheck.check(DRAFT, Map.of(), MARY));
     assertRefused(McpToolRights.NOT_FOUND, DRAFT, Map.of("draftId", "d2"));
     assertEquals(Map.of("subject", "Plan", "recipients", "Anna\npaul@acme.com\nZoe"),
@@ -262,6 +314,16 @@ class EmailRightsPrecheckTest {
   }
 
   /**
+   * @param part a part of the text the assistant reads
+   * @param tool the tool
+   * @param arguments its call
+   */
+  private void assertRefusedWith(String part, String tool, Map<String, Object> arguments) {
+    String text = assertThrows(IllegalArgumentException.class, () -> precheck.check(tool, arguments, MARY)).getMessage();
+    assertTrue(text.contains(part), text);
+  }
+
+  /**
    * @param expected the text the assistant reads
    * @param tool the tool
    * @param arguments its call
@@ -294,6 +356,8 @@ class EmailRightsPrecheckTest {
       from.setAddress("someone@acme.com");
       email.setSender(from);
     }
+    email.setMailRemoteId(12L);
+    email.setFolder(MailFolder.INBOX);
     email.setReceivedDate(date == null ? null : new Date(date));
     return email;
   }
