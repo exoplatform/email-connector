@@ -1778,7 +1778,7 @@ public class EmailMcpTool implements McpToolPlugin {
 
   /**
    * Delete one or more emails (by IMAP mailRemoteId): copies them to Trash then
-   * expunges them from the INBOX. Destructive and irreversible. With a {@code mailbox}
+   * expunges them from the INBOX. Destructive. With a {@code mailbox}
    * (EXO-90555), that shared mailbox's inbox, into its own Trash, where the user's
    * rights there allow it.
    *
