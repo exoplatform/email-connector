@@ -55,6 +55,15 @@
         "91b93306678ceb963e8269bcaf0df9d3376713164694c53be12caa92500fdc21",
         "832eba8c84548e7d87c0a5a197cd154b004e80fabc405e672b486e05ea0e1179"
       ]
+    },
+    {
+      "name": "delete_email",
+      "replaced_definitions": [
+        "9c483f4c21bbfb1ee21f49d0afb3b7e998411d0d518b27cbfc4f05fbd4f81d42",
+        "60655de98af685eed0c6bd9b2d500c8b8cf54d1497b2732433a980745bbcaa33",
+        "f6a897016b00cfdfd9e824e886bbd76b21bed2556bafc46a10915688a61efd05",
+        "89753e2a54997278814b607072ad13d257564c7338c886ffe72525b5fa183cf7"
+      ]
     }
   ]
 }

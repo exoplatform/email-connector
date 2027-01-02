@@ -30,6 +30,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
@@ -45,6 +46,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -1532,10 +1534,7 @@ public class EmailMcpTool implements McpToolPlugin {
                                  String subject,
                                  List<String> to) throws ObjectNotFoundException, IllegalAccessException {
     String username = getCurrentUserName();
-    if (to != null && to.stream().anyMatch(entry -> !isBareAddress(entry))) {
-      throw new IllegalArgumentException("Nothing was deleted: to must list bare addresses, such as alice@acme.com, as "
-          + "list_email_drafts reads them. Ask the user to approve again with those addresses shown.");
-    }
+    requireBareRecipients(to);
     Email stored = ownDraft(draftId, username, DELETED);
     requireSameDraft(stored, subject, to);
     boolean deleted;
@@ -1779,7 +1778,7 @@ public class EmailMcpTool implements McpToolPlugin {
 
   /**
    * Delete one or more emails (by IMAP mailRemoteId): copies them to Trash then
-   * expunges them from the INBOX. Destructive and irreversible. With a {@code mailbox}
+   * expunges them from the INBOX. Destructive. With a {@code mailbox}
    * (EXO-90555), that shared mailbox's inbox, into its own Trash, where the user's
    * rights there allow it.
    *
@@ -2383,6 +2382,36 @@ public class EmailMcpTool implements McpToolPlugin {
     if (draft.isScheduled()) {
       throw scheduledDraftRefusal(draftId, what);
     }
+  }
+
+  /**
+   * Refuse the recipients of a deletion that are not bare addresses, as the card shows
+   * them.
+   *
+   * @param to the recipients the call gives, possibly null
+   * @throws IllegalArgumentException when one is not; nothing was deleted
+   */
+  private static void requireBareRecipients(List<String> to) {
+    if (to != null && to.stream().anyMatch(entry -> !isBareAddress(entry))) {
+      throw new IllegalArgumentException("Nothing was deleted: to must list bare addresses, such as alice@acme.com, as "
+          + "list_email_drafts reads them. Ask the user to approve again with those addresses shown.");
+    }
+  }
+
+  /**
+   * Refuse, as the deletion does, a draft it would not delete: before its user is asked
+   * to approve it (EXO-98516).
+   *
+   * @param draft the stored draft
+   * @param draftId the draft's id, for the message
+   * @param subject the subject the call gives
+   * @param to the recipients the call gives
+   * @throws IllegalArgumentException when the deletion would refuse it
+   */
+  static void requireDeletable(Email draft, String draftId, String subject, List<String> to) {
+    requireBareRecipients(to);
+    requireActionable(draft, draftId, DELETED);
+    requireSameDraft(draft, subject, to);
   }
 
   /**
@@ -3361,11 +3390,77 @@ public class EmailMcpTool implements McpToolPlugin {
     if (row == null) {
       throw new ObjectNotFoundException(notFoundById(emailId, share));
     }
+    requireOnServer(row, emailId);
+    return row;
+  }
+
+  /**
+   * @param row a cached mail
+   * @param emailId its local id, for the message
+   * @throws IllegalArgumentException when it is a draft the mail server does not hold
+   */
+  private static void requireOnServer(Email row, long emailId) {
     if (row.getMailRemoteId() == null) {
       throw new IllegalArgumentException(String.format("Email %d is a draft that is not on the mail server yet: this tool cannot act on it.",
                                                        emailId));
     }
-    return row;
+  }
+
+  /**
+   * Refuse a mail the batch tools do not act on: one that is not in the inbox of the
+   * mailbox named.
+   *
+   * @param row a cached mail
+   * @param emailId its local id, for the message
+   * @param share the shared mailbox named, null for the user's own
+   * @throws IllegalArgumentException when it is elsewhere; nothing was done
+   */
+  static void requireInInbox(Email row, long emailId, SharedMailboxEntry share) {
+    requireOnServer(row, emailId);
+    if (!inboxOf(share).equals(row.getFolder())) {
+      throw new IllegalArgumentException(String.format("Email %d is in the %s folder, not in the inbox this tool acts on: nothing was done.",
+                                                       emailId,
+                                                       StringUtils.defaultIfBlank(folderNameOf(row, share), "another")));
+    }
+  }
+
+  /**
+   * @param emailIds the local ids, or null
+   * @throws IllegalArgumentException when one of them is null; nothing was done
+   */
+  static void requireNoNull(Collection<?> emailIds) {
+    if (emailIds != null && emailIds.stream().anyMatch(Objects::isNull)) {
+      throw new IllegalArgumentException("email_ids must not contain a null: nothing was done. Name each mail by the email_id of the mail you read.");
+    }
+  }
+
+  /**
+   * Refuse UIDs given alone for a shared mailbox, where they would name mails of the
+   * user's own inbox.
+   *
+   * @param emailIds the local ids, or null
+   * @param mailRemoteIds the UIDs, or null
+   * @param share the shared mailbox named, null for the user's own
+   * @throws IllegalArgumentException when they are; nothing was done
+   */
+  static void requireIdsInShare(Collection<?> emailIds, Collection<?> mailRemoteIds, SharedMailboxEntry share) {
+    if (share != null && CollectionUtils.isEmpty(emailIds) && CollectionUtils.isNotEmpty(mailRemoteIds)) {
+      throw new IllegalArgumentException("In a shared mailbox, name the mails by their email_ids: a mail_remote_id alone names a mail of your own inbox.");
+    }
+  }
+
+  /**
+   * Refuse UIDs that do not name the mails the local ids name.
+   *
+   * @param mailRemoteIds the UIDs given beside the local ids, or null
+   * @param uids the UIDs of the mails the local ids name
+   * @throws IllegalArgumentException when they differ; nothing was done
+   */
+  static void requireSameMails(Collection<Long> mailRemoteIds, Collection<Long> uids) {
+    if (CollectionUtils.isNotEmpty(mailRemoteIds)
+        && !mailRemoteIds.stream().filter(Objects::nonNull).collect(Collectors.toSet()).equals(Set.copyOf(uids))) {
+      throw new IllegalArgumentException("email_ids and mail_remote_ids do not name the same mails: nothing was done. Pass the email_ids alone.");
+    }
   }
 
   /**
@@ -3437,28 +3532,17 @@ public class EmailMcpTool implements McpToolPlugin {
       if (mailRemoteIds == null || mailRemoteIds.isEmpty()) {
         return List.of();
       }
-      if (share != null) {
-        throw new IllegalArgumentException("In a shared mailbox, name the mails by their email_ids: a mail_remote_id alone names a mail of your own inbox.");
-      }
+      requireIdsInShare(emailIds, mailRemoteIds, share);
       return mailRemoteIds;
     }
-    if (emailIds.stream().anyMatch(Objects::isNull)) {
-      throw new IllegalArgumentException("email_ids must not contain a null: nothing was done. Name each mail by the email_id of the mail you read.");
-    }
-    String inbox = inboxOf(share);
+    requireNoNull(emailIds);
     List<Long> uids = new ArrayList<>();
     for (Long emailId : emailIds) {
       Email row = rowOf(emailId, share);
-      if (!inbox.equals(row.getFolder())) {
-        throw new IllegalArgumentException(String.format("Email %d is in the %s folder, not in the inbox this tool acts on: nothing was done.",
-                                                         emailId,
-                                                         StringUtils.defaultIfBlank(folderNameOf(row, share), "another")));
-      }
+      requireInInbox(row, emailId, share);
       uids.add(row.getMailRemoteId());
     }
-    if (mailRemoteIds != null && !mailRemoteIds.isEmpty() && !mailRemoteIds.stream().filter(Objects::nonNull).collect(Collectors.toSet()).equals(Set.copyOf(uids))) {
-      throw new IllegalArgumentException("email_ids and mail_remote_ids do not name the same mails: nothing was done. Pass the email_ids alone.");
-    }
+    requireSameMails(mailRemoteIds, uids);
     return uids;
   }
 
