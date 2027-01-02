@@ -546,7 +546,7 @@
     {
       "name": "delete_email",
       "title": "Delete emails",
-      "description": "Delete one or more emails of the inbox: they are copied to Trash and expunged from the inbox. Name the emails by their email_ids; mail_remote_ids alone name mails of the user's own INBOX. A mail that is not in the inbox is refused and nothing is done. This is destructive and irreversible - always confirm the exact emails with the user before deleting. With mailbox, acts on that shared mailbox's inbox and moves into its own Trash, where the user's access allows it. Always tell the user whose mailbox is changed before they approve.",
+      "description": "Delete one or more emails of the inbox: they go to the Trash, where the user can still find them. In a mailbox of the user's own that has no Trash, they are deleted for good. Name the emails by their email_ids; mail_remote_ids alone name mails of the user's own INBOX. A mail that is not in the inbox is refused and nothing is done. Always confirm the exact emails with the user before deleting. With mailbox, acts on that shared mailbox's inbox and moves into its own Trash, where the user's access allows it. Always tell the user whose mailbox is changed before they approve.",
       "input_schema": {
         "type": "object",
         "properties": {
